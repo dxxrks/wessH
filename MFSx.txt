@@ -1363,58 +1363,27 @@ local function renderPlayerOverlays()
                 else record.tracer.Visible = false end
 
                 if FeatureState.BoxESP then
-                    -- Caixa 2D na ScreenGui: fica acima dos Highlights 3D do mapa
-                    -- e continua visível mesmo quando o jogador está atrás da porta.
+                    -- Box ESP usa o Highlight nativo do Roblox para contornar a
+                    -- silhueta real do personagem (como o ESP Outline), não uma
+                    -- caixa retangular projetada a partir do GetBoundingBox.
                     local isBeast = character:FindFirstChild("BeastPowers") ~= nil
                     local boxColor = isBeast and ESPConfig.BoxBeastOutline or ESPConfig.BoxSurvivorOutline
-                    local ok, boxCFrame, boxSize = pcall(function() return character:GetBoundingBox() end)
-                    local minX, minY = math.huge, math.huge
-                    local maxX, maxY = -math.huge, -math.huge
-                    local foundPoint = false
-                    local camera = Workspace.CurrentCamera
-                    -- Só desenha quando o centro do personagem está à frente da câmera.
-                    -- Isso evita caixas gigantes/invertidas quando o jogador cruza a câmera.
-                    local cameraRoot = camera and camera.CFrame:PointToObjectSpace(root.Position)
-                    if ok and boxCFrame and boxSize and camera and cameraRoot and cameraRoot.Z < -0.05 then
-                        local half = boxSize * 0.5
-                        for _, sx in ipairs({-1, 1}) do
-                            for _, sy in ipairs({-1, 1}) do
-                                for _, sz in ipairs({-1, 1}) do
-                                    local worldPoint = boxCFrame:PointToWorldSpace(Vector3.new(half.X*sx, half.Y*sy, half.Z*sz))
-                                    local cameraPoint = camera.CFrame:PointToObjectSpace(worldPoint)
-                                    -- Canto atrás do plano da câmera não deve gerar coordenadas enormes.
-                                    if cameraPoint.Z < -0.05 then
-                                        local point = camera:WorldToViewportPoint(worldPoint)
-                                        minX = math.min(minX, point.X); maxX = math.max(maxX, point.X)
-                                        minY = math.min(minY, point.Y); maxY = math.max(maxY, point.Y)
-                                        foundPoint = true
-                                    end
-                                end
-                            end
-                        end
+                    local boxHighlight = BoxHighlights[plr]
+                    if not boxHighlight or not boxHighlight.Parent or boxHighlight.Adornee ~= character then
+                        if boxHighlight then boxHighlight:Destroy() end
+                        boxHighlight = Instance.new("Highlight")
+                        boxHighlight.Name = "WessHBoxPlayerOutline"
+                        boxHighlight.Adornee = character
+                        boxHighlight.FillTransparency = 1
+                        boxHighlight.OutlineTransparency = 0
+                        boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        boxHighlight.Parent = Workspace
+                        BoxHighlights[plr] = boxHighlight
                     end
-                    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
-                    if foundPoint then
-                        minX = math.clamp(minX, 0, viewport.X); maxX = math.clamp(maxX, 0, viewport.X)
-                        minY = math.clamp(minY, 0, viewport.Y); maxY = math.clamp(maxY, 0, viewport.Y)
-                    end
-                    if foundPoint and maxX - minX > 3 and maxY - minY > 3 then
-                        local topLeft, topRight = Vector2.new(minX,minY), Vector2.new(maxX,minY)
-                        local bottomRight, bottomLeft = Vector2.new(maxX,maxY), Vector2.new(minX,maxY)
-                        -- Contorno escuro por baixo melhora a leitura em qualquer cenário.
-                        setLine(record.box[1], topLeft, topRight, Color3.new(0,0,0), 4)
-                        setLine(record.box[2], topRight, bottomRight, Color3.new(0,0,0), 4)
-                        setLine(record.box[3], bottomRight, bottomLeft, Color3.new(0,0,0), 4)
-                        setLine(record.box[4], bottomLeft, topLeft, Color3.new(0,0,0), 4)
-                        setLine(record.box[5], topLeft, topRight, boxColor, 2)
-                        setLine(record.box[6], topRight, bottomRight, boxColor, 2)
-                        setLine(record.box[7], bottomRight, bottomLeft, boxColor, 2)
-                        setLine(record.box[8], bottomLeft, topLeft, boxColor, 2)
-                    else
-                        for _, line in ipairs(record.box) do line.Visible = false end
-                    end
-                    local oldHighlight = BoxHighlights[plr]
-                    if oldHighlight then oldHighlight:Destroy(); BoxHighlights[plr] = nil end
+                    boxHighlight.OutlineColor = boxColor
+                    boxHighlight.FillTransparency = 1
+                    boxHighlight.OutlineTransparency = 0
+                    boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 else
                     local boxHighlight = BoxHighlights[plr]
                     if boxHighlight then boxHighlight:Destroy(); BoxHighlights[plr] = nil end
