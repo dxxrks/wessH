@@ -144,11 +144,17 @@ local menu = create("Frame", {
     Active = true,
     ZIndex = 50,
 }, screenGui)
+create("UICorner", {CornerRadius = UDim.new(0, 7)}, menu)
+create("UIStroke", {Color = Theme.border, Thickness = 1}, menu)
 
 makeBorder(menu, "TopBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("TopBorder"))
 makeBorder(menu, "LeftBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(0, -Theme.borderSize, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("LeftBorder"))
 makeBorder(menu, "RightBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(1, 0, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("RightBorder"))
 makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 1, 0))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("BottomBorder"))
 
 local header = create("Frame", {
     Name = "Header",
@@ -172,7 +178,7 @@ create("TextLabel", {
     Size = UDim2.new(1, -80, 1, 0),
     Position = UDim2.fromOffset(40, 0),
     BackgroundTransparency = 1,
-    Text = "Xelahot",
+    Text = "WessH - hub",
     TextColor3 = Theme.text,
     Font = Theme.fontLight,
     TextSize = Theme.titleSize,
@@ -1235,11 +1241,13 @@ local function findMapObjects(kind)
     }
     local found = {}
     if kind == "Door" then
-        -- Mesma identificação usada pelo FTFX: somente SingleDoor/DoubleDoor
-        -- que são filhos diretos do mapa; destaca apenas a(s) folha(s) da porta.
-        for _, object in ipairs(map:GetChildren()) do
-            if object:IsA("Model") and (object.Name == "SingleDoor" or object.Name == "DoubleDoor") then
-                for _, leaf in ipairs(getDoorLeafParts(object)) do
+        -- Portas podem ser inseridas dentro de subpastas/modelos e recriadas
+        -- durante a partida; procura em toda a hierarquia do mapa.
+        for _, object in ipairs(map:GetDescendants()) do
+            local doorName = string.lower(object.Name)
+            if object:IsA("Model") and (doorName == "singledoor" or doorName == "doubledoor") then
+                local leaves = getDoorLeafParts(object)
+                for _, leaf in ipairs(leaves) do
                     table.insert(found, leaf)
                 end
             end
@@ -1274,7 +1282,18 @@ local function refreshMapESP(kind, enabled)
         PC = Color3.fromRGB(0, 160, 255), Tube = Color3.fromRGB(0, 220, 255),
         Door = Color3.fromRGB(255, 190, 40), Exit = Color3.fromRGB(70, 255, 110),
     }
-    for _, object in ipairs(findMapObjects(kind)) do
+    local currentObjects = findMapObjects(kind)
+    local present = {}
+    for _, object in ipairs(currentObjects) do present[object] = true end
+    for object, highlight in pairs(MapHighlights) do
+        if highlight and highlight:GetAttribute("XelahotKind") == kind then
+            if not object or not object.Parent or not present[object] then
+                highlight:Destroy()
+                MapHighlights[object] = nil
+            end
+        end
+    end
+    for _, object in ipairs(currentObjects) do
         if not MapHighlights[object] then
             local highlight = Instance.new("Highlight")
             highlight.Name = "Xelahot" .. kind .. "Highlight"
@@ -2324,6 +2343,17 @@ task.spawn(function()
 end)
 
 -- Cleanup e atualizações contínuas.
+-- Door ESP: reescaneia o mapa periodicamente para acompanhar portas que
+-- aparecem depois do carregamento ou são substituídas durante a partida.
+task.spawn(function()
+    while screenGui.Parent do
+        if FeatureState.DoorESP then
+            refreshMapESP("Door", true)
+        end
+        task.wait(0.65)
+    end
+end)
+
 RunService.RenderStepped:Connect(function()
     if FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP then
         renderPlayerOverlays()
@@ -2691,4 +2721,4 @@ _G.XelahotUI = {
     end,
 }
 
-print("[XelahotUI] Interface carregada.")
+print("[WessH - hub] Interface carregada.")
