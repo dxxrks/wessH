@@ -1389,7 +1389,7 @@ local TimerSettings = {
     PCSeconds = false, ExitSeconds = false, DoorSeconds = false,
     ShowOpener = true, HealthSeconds = true, HealthName = false,
     RunnerSeconds = false, SmoothGetup = true, GetupWindow = 0.30,
-    UpdateRate = 0.03,
+    UpdateRate = 0.01,
 }
 local ProgressStyle = {
     computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
@@ -1411,7 +1411,17 @@ local LastRunnerValues = {}
 local RunnerStates = {}
 local GetupConnections = {}
 local GetupUpdateAt = 0
-local GETUP_DURATION = 28
+-- Variaveis originais do FTFX GetupTimer.
+local c = 28
+local GETUP_DURATION = c
+local GetupTimerSettings = {
+    Enabled = false,
+    NotHitColor = Color3.fromRGB(255, 0, 0),
+    HitColor = Color3.fromRGB(34, 255, 0),
+    WhenToHit = 0.3,
+    SmoothMode = true,
+    UpdateRate = 0.01,
+}
 
 local function timerColor(kind)
     if kind == "computer" then return Color3.fromRGB(255,255,255) end
@@ -1428,6 +1438,8 @@ end
 local function clearProgressBillboards()
     for object, gui in pairs(ProgressBillboards) do
         if gui and gui.Parent then gui:Destroy() end
+        local attachment = ProgressAttachments[object]
+        if attachment and attachment.Parent then attachment:Destroy() end
         ProgressBillboards[object] = nil
         ProgressAttachments[object] = nil
     end
@@ -1451,12 +1463,36 @@ local function makeProgressBillboard(object, kind)
     local adornee = getAdornee(object)
     if not adornee then return nil end
     local old = ProgressBillboards[object]
+    local isDoor = kind == "door"
     if old and old.Parent then
-        old.Adornee = adornee
+        if isDoor or kind == "computer" then
+            local attachment = ProgressAttachments[object]
+            local worldPosition = getProgressWorldPosition(object) or adornee.Position
+            if not attachment or attachment.Parent ~= adornee then
+                if attachment and attachment.Parent then attachment:Destroy() end
+                attachment = Instance.new("Attachment")
+                attachment.Name = isDoor and "XelahotDoorProgressCenter" or "XelahotPCProgressCenter"
+                attachment.Parent = adornee
+                ProgressAttachments[object] = attachment
+            end
+            attachment.CFrame = adornee.CFrame:ToObjectSpace(CFrame.new(worldPosition))
+            old.Adornee = attachment
+        else
+            old.Adornee = adornee
+        end
         return old
     end
 
-    local isDoor = kind == "door"
+    if isDoor or kind == "computer" then
+        -- ancora no centro geometrico do modelo; PCs recebem o offset FTFX de 13 studs acima.
+        local worldPosition = getProgressWorldPosition(object) or adornee.Position
+        local attachment = Instance.new("Attachment")
+        attachment.Name = isDoor and "XelahotDoorProgressCenter" or "XelahotPCProgressCenter"
+        attachment.CFrame = adornee.CFrame:ToObjectSpace(CFrame.new(worldPosition))
+        attachment.Parent = adornee
+        ProgressAttachments[object] = attachment
+        adornee = attachment
+    end
     local gui = Instance.new("BillboardGui")
     gui.Name = "XelahotProgress_" .. kind
     gui.Adornee = adornee
@@ -1544,7 +1580,7 @@ local function scanProgressObjects()
             elseif n=="singledoor" or n=="doubledoor" then kind="door" end
             if kind then
                 local old = ProgressObjects[kind == "computer" and "computers" or (kind=="exit" and "exits" or "doors")][obj]
-                local record = old or {progress=0,lastProgress=0,lastUpdate=os.clock(),lastUpdateTime=os.clock(),timeRemaining=nil,playerName="",hackerCount=0}
+                local record = old or {progress=0,playerName="",hackerCount=0,lastProgress=0,lastUpdateTime=tick(),progressVelocity=0,timeRemaining=nil,lastUpdate=tick()}
                 local bucket = kind=="computer" and nextObjects.computers or (kind=="exit" and nextObjects.exits or nextObjects.doors)
                 bucket[obj]=record
                 makeProgressBillboard(obj,kind)
@@ -1555,6 +1591,8 @@ local function scanProgressObjects()
         local still = nextObjects.computers[object] or nextObjects.doors[object] or nextObjects.exits[object]
         if not still then
             if gui then gui:Destroy() end
+            local attachment = ProgressAttachments[object]
+            if attachment and attachment.Parent then attachment:Destroy() end
             ProgressBillboards[object]=nil; ProgressAttachments[object]=nil
         end
     end
@@ -1586,7 +1624,7 @@ local function estimateProgressTime(kind, progress, data)
     if progress<=0 or progress>=1 then return nil end
     if kind=="computer" then return ((1-progress)*50)/math.max(1,data.hackerCount or 1) end
     if kind=="exit" then return (1-progress)*11 end
-    local elapsed=os.clock()-(data.lastUpdate or os.clock())
+    local elapsed=tick()-(data.lastUpdate or tick())
     local delta=progress-(data.lastProgress or progress)
     if delta>0 and elapsed>0.02 then return (1-progress)/(delta/elapsed) end
     return (1-progress)*1.5
@@ -1602,7 +1640,27 @@ local function updateProgressBillboard(object, kind, data)
         gui.Enabled = false
         return
     end
-    gui.Adornee = adornee
+    if kind == "door" or kind == "computer" then
+        local attachment = ProgressAttachments[object]
+        local basePart = getAdornee(object)
+        local worldPosition = getProgressWorldPosition(object)
+        if basePart and worldPosition then
+            if not attachment or attachment.Parent ~= basePart then
+                if attachment and attachment.Parent then attachment:Destroy() end
+                attachment = Instance.new("Attachment")
+                attachment.Name = kind == "door" and "XelahotDoorProgressCenter" or "XelahotPCProgressCenter"
+                attachment.Parent = basePart
+                ProgressAttachments[object] = attachment
+            end
+            attachment.CFrame = basePart.CFrame:ToObjectSpace(CFrame.new(worldPosition))
+            gui.Adornee = attachment
+        else
+            gui.Enabled = false
+            return
+        end
+    else
+        gui.Adornee = adornee
+    end
     gui.Enabled = enabled
     if not enabled then return end
 
@@ -1643,9 +1701,48 @@ local function isExitOpen(exit)
     return exitTrigger == nil
 end
 
+-- Estados passivos portados do FTFX: portas usam ActionSign; saidas usam Trigger.
+local function checkDoorAndExitStates()
+    for door, data in pairs(ProgressObjects.doors) do
+        if door and door.Parent and data.playerName == "" then
+            local locked = isDoorLocked(door)
+            local newProgress = locked and 0 or 1
+            if data.progress ~= newProgress then
+                data.progress = newProgress
+                data.lastProgress = newProgress
+                data.lastUpdateTime = tick()
+                data.timeRemaining = nil
+                updateProgressBillboard(door, "door", data)
+            end
+        end
+    end
+
+    for exit, data in pairs(ProgressObjects.exits) do
+        if exit and exit.Parent then
+            if data.progress >= 1 then
+                data.timeRemaining = nil
+                updateProgressBillboard(exit, "exit", data)
+                continue
+            end
+            local exitTrigger = exit:FindFirstChild("ExitDoorTrigger") or exit:FindFirstChild("Trigger")
+            local isOpen = exitTrigger == nil
+            if data.playerName == "" then
+                local newProgress = isOpen and 1 or 0
+                if newProgress == 1 or data.progress ~= newProgress then
+                    data.progress = newProgress
+                    data.lastProgress = newProgress
+                    data.lastUpdateTime = tick()
+                    data.timeRemaining = nil
+                    updateProgressBillboard(exit, "exit", data)
+                end
+            end
+        end
+    end
+end
+
 local function calculateTimeRemaining(object, objectType, progress, data)
     if progress <= 0 or progress >= 1 then return nil end
-    local currentTime = os.clock()
+    local currentTime = tick()
     if objectType == "computer" then
         local hackerCount = math.max(1, data.hackerCount or 1)
         return ((1 - progress) * 50) / hackerCount
@@ -1675,7 +1772,7 @@ local function updateObjectProgress(object, progress, playerName, kind)
     data.progress = math.clamp(tonumber(progress) or 0, 0, 1)
     data.playerName = playerName or ""
     data.timeRemaining = calculateTimeRemaining(object, kind, data.progress, data)
-    data.lastUpdateTime = os.clock()
+    data.lastUpdateTime = tick()
     data.lastUpdate = data.lastUpdateTime
 end
 
@@ -1772,12 +1869,15 @@ local function updateProgressTrackers()
                 data.playerName = ""
                 updateProgressBillboard(door, "door", data)
             end
-            if isDoorLocked(door) and data.progress > 0 and data.progress < 1 then
-                data.progress = 0
+            -- FTFX: quando nao ha jogador abrindo, ActionSign decide o estado real.
+            -- ActionSign ~= 11 significa fechada/trancada (0%); 11 significa aberta (100%).
+            local locked = isDoorLocked(door)
+            local realProgress = locked and 0 or 1
+            if data.progress ~= realProgress then
+                data.progress = realProgress
                 data.timeRemaining = nil
-            elseif not isDoorLocked(door) then
-                data.progress = 1
-                data.timeRemaining = nil
+                data.lastProgress = realProgress
+                data.lastUpdateTime = tick()
             end
         end
     end
@@ -1851,31 +1951,74 @@ local function updateHealthTimers()
     end
 end
 local function updateGetupTimers()
-    for _,plr in ipairs(Players:GetPlayers()) do
-        local stats=plr:FindFirstChild("TempPlayerStatsModule")
-        local ragdoll=stats and stats:FindFirstChild("Ragdoll")
-        local action=stats and stats:FindFirstChild("ActionProgress")
-        if TimerSettings.Getup and ragdoll and ragdoll.Value and action and plr.Character then
-            local gui=GetupBillboards[plr]
-            local head=plr.Character:FindFirstChild("Head")
-            if gui and gui.Adornee~=head then removeBillboard(GetupBillboards,plr); gui=nil end
-            if not gui or not gui.Parent then gui=makePlayerTimerBillboard(plr,"XelahotGetupTimer",3,24); GetupBillboards[plr]=gui end
-            local label=gui and gui:FindFirstChild("Label")
-            if label then
-                local real=math.clamp(tonumber(action.Value) or 0,0,1)
-                local now=os.clock()
-                local track=GetupConnections[plr]
-                if type(track)~="table" then track={lastReal=real,lastChange=now}; GetupConnections[plr]=track end
-                if math.abs(real-(track.lastReal or real))>0.0001 then track.lastReal=real; track.lastChange=now end
-                local display=real
-                if TimerSettings.SmoothGetup then display=math.min(1,real+((now-(track.lastChange or now))/GETUP_DURATION)) end
-                local remaining=math.max(0,(1-display)*GETUP_DURATION)
-                label.Text=string.format("GETUP %.3fs",remaining)
-                label.TextColor3=remaining<=TimerSettings.GetupWindow and Color3.fromRGB(34,255,0) or Color3.fromRGB(255,0,0)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local stats = plr:FindFirstChild("TempPlayerStatsModule")
+        local ragdoll = stats and stats:FindFirstChild("Ragdoll")
+        local actionProgress = stats and stats:FindFirstChild("ActionProgress")
+        local character = plr.Character
+        local head = character and character:FindFirstChild("Head")
+
+        if TimerSettings.Getup and ragdoll and ragdoll.Value and actionProgress and head then
+            local gui = GetupBillboards[plr]
+            if gui and gui.Adornee ~= head then
+                removeBillboard(GetupBillboards, plr)
+                gui = nil
+                GetupConnections[plr] = nil
             end
-        else removeBillboard(GetupBillboards,plr); GetupConnections[plr]=nil end
+            if not gui or not gui.Parent then
+                gui = makePlayerTimerBillboard(plr, "XelahotGetupTimer", 3, 24)
+                GetupBillboards[plr] = gui
+            end
+
+            local label = gui and gui:FindFirstChild("Label")
+            if label then
+                local currentTime = tick()
+                local realValue = tonumber(actionProgress.Value) or 0
+                local track = GetupConnections[plr]
+                if type(track) ~= "table" then
+                    track = {
+                        lastRealValue = realValue,
+                        lastRealTime = currentTime,
+                        lastUpdateTime = 0,
+                    }
+                    GetupConnections[plr] = track
+                end
+
+                -- Mesmas variaveis do FTFX: lastRealValue, lastRealTime,
+                -- lastUpdateTime, displayValue, secondsLeft e duracao c=28.
+                if currentTime - (track.lastUpdateTime or 0) >= GetupTimerSettings.UpdateRate then
+                    track.lastUpdateTime = currentTime
+                    if realValue ~= track.lastRealValue then
+                        track.lastRealValue = realValue
+                        track.lastRealTime = currentTime
+                    end
+
+                    local displayValue = realValue
+                    if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then
+                        local elapsed = currentTime - track.lastRealTime
+                        displayValue = math.min(1, realValue + (elapsed / c))
+                    end
+
+                    local secondsLeft = (1 - displayValue) * c
+                    if secondsLeft < 0 then
+                        removeBillboard(GetupBillboards, plr)
+                        GetupConnections[plr] = nil
+                    elseif GetupTimerSettings.Enabled or TimerSettings.Getup then
+                        label.Text = string.format("%.3f", secondsLeft)
+                        label.TextColor3 = secondsLeft <= GetupTimerSettings.WhenToHit
+                            and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor
+                    else
+                        label.Text = ""
+                    end
+                end
+            end
+        else
+            removeBillboard(GetupBillboards, plr)
+            GetupConnections[plr] = nil
+        end
     end
 end
+
 local function removeWalkspeedBillboard(plr)
     local record = WalkspeedBillboards[plr]
     if record and record.gui and record.gui.Parent then record.gui:Destroy() end
@@ -1963,6 +2106,7 @@ end
 
 local function setTimerOption(option,value)
     TimerSettings[option]=value
+    if option == "Getup" then GetupTimerSettings.Enabled = value end
     if option=="PC" or option=="Exit" or option=="Door" then
         for object,gui in pairs(ProgressBillboards) do
             local kind=gui.Name:match("XelahotProgress_(.+)")
@@ -2160,9 +2304,9 @@ addPage(9, {
     {type="toggle", title="Display Opener Name", description="Mostra quem está abrindo portas e saídas.", isOn=true, callback=function(v) TimerSettings.ShowOpener=v end},
     {type="toggle", title="Health Display Seconds", description="Mostra tempo estimado em vez de porcentagem.", isOn=true, callback=function(v) TimerSettings.HealthSeconds=v end},
     {type="toggle", title="Health Display Name", description="Mostra o nome acima do indicador de vida.", callback=function(v) TimerSettings.HealthName=v end},
-    {type="toggle", title="Smooth Getup Timer", description="Interpola a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v end},
-    {type="slider", title="Getup Hit Window", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v end},
-    {type="slider", title="Getup Update Rate (ms)", defaultValue=30,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000 end},
+    {type="toggle", title="Smooth Getup Timer", description="Interpola a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v; GetupTimerSettings.SmoothMode=v end},
+    {type="slider", title="Getup Hit Window", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v; GetupTimerSettings.WhenToHit=v end},
+    {type="slider", title="Getup Update Rate (ms)", defaultValue=10,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000; GetupTimerSettings.UpdateRate=v/1000 end},
 })
 
 addPage(12, {
