@@ -1,7 +1,7 @@
 -- XelahotUI.lua
 -- Interface visual independente para Roblox Luau.
 -- Instale como LocalScript em StarterPlayer > StarterPlayerScripts.
--- Nao contem logica de jogo, exploit, automacao ou manipulacao de gameplay.
+-- Integra funcionalidades locais de interface/visual e callbacks do jogo.
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -851,91 +851,1038 @@ menuButton.Activated:Connect(function()
     toggleMenu()
 end)
 
--- Paginas de demonstracao. Substitua os nomes e callbacks conforme necessario.
--- Os callbacks abaixo apenas imprimem valores no Output; nao alteram o jogo.
+-- ================================================================
+-- Xelahot / FTFX feature port (Roblox-native client implementation)
+-- Interface: mantém o tema e os componentes originais do Xelahot.
+-- Kill Aura não foi incluído.
+-- ================================================================
+
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+
+local FeatureState = {
+    PlayerESP = false, SkeletonESP = false, BoxESP = false, Tracers = false,
+    PCESP = false, TubeESP = false, DoorESP = false, ExitESP = false,
+    Crosshair = false, NoFog = false, BlackFog = false, Shadows = true,
+    SpeedEnabled = false, JumpEnabled = false,
+    AutoFatigue = false, AutoAbility = false, AutoUnrope = false, AutoRope = false, NeverFail = false,
+    FlopHelper = false, SoundBoost = false,
+    Spectating = false,
+}
+
+local SavedLighting = {
+    FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd,
+    Brightness = Lighting.Brightness, Ambient = Lighting.Ambient,
+    OutdoorAmbient = Lighting.OutdoorAmbient, GlobalShadows = Lighting.GlobalShadows,
+}
+
+local PlayerHighlights = {}
+local MapHighlights = {}
+local OverlayConnections = {}
+local AutoLoops = {}
+local CurrentSpectate = nil
+local CurrentSpeed = 24
+local CurrentJump = 50
+local RopeMaxDistance = 18
+local RopeDebounce = {}
+local CrosshairSize, CrosshairGap, CrosshairThickness = 8, 5, 2
+
+local overlay = Instance.new("ScreenGui")
+overlay.Name = "XelahotFeatureOverlay"
+overlay.ResetOnSpawn = false
+overlay.IgnoreGuiInset = true
+overlay.DisplayOrder = 1000
+overlay.Parent = playerGui
+
+local function notify(message)
+    warn("[Xelahot] " .. tostring(message))
+end
+
+local function getCharacter(plr)
+    return plr and plr.Character
+end
+
+local function getHumanoid(plr)
+    local character = getCharacter(plr)
+    return character and character:FindFirstChildOfClass("Humanoid")
+end
+
+local function getRoot(plr)
+    local character = getCharacter(plr)
+    return character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Torso"))
+end
+
+local function getCurrentMap()
+    local mapObject = ReplicatedStorage:FindFirstChild("CurrentMap")
+    if mapObject and mapObject:IsA("ObjectValue") then
+        return mapObject.Value
+    end
+    return mapObject
+end
+
+local function removePlayerESP(plr)
+    local record = PlayerHighlights[plr]
+    if not record then return end
+    for _, object in ipairs(record) do
+        if object and object.Parent then object:Destroy() end
+    end
+    PlayerHighlights[plr] = nil
+end
+
+local function addPlayerESP(plr)
+    if plr == player or not FeatureState.PlayerESP then return end
+    removePlayerESP(plr)
+    local character = getCharacter(plr)
+    if not character then return end
+
+    local isBeast = character:FindFirstChild("BeastPowers") ~= nil
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "XelahotPlayerHighlight"
+    highlight.Adornee = character
+    highlight.FillColor = isBeast and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(50, 255, 100)
+    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+    highlight.FillTransparency = 0.55
+    highlight.OutlineTransparency = 0.05
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = Workspace
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "XelahotPlayerLabel"
+    billboard.Adornee = character:FindFirstChild("Head") or getRoot(plr)
+    billboard.Size = UDim2.fromOffset(180, 32)
+    billboard.StudsOffset = Vector3.new(0, 2.6, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Parent = overlay
+
+    local label = Instance.new("TextLabel")
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.fromScale(1, 1)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextStrokeTransparency = 0.25
+    label.TextColor3 = isBeast and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(100, 255, 130)
+    label.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
+    label.Parent = billboard
+    PlayerHighlights[plr] = {highlight, billboard}
+end
+
+local function refreshPlayerESP()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then
+            if FeatureState.PlayerESP then addPlayerESP(plr) else removePlayerESP(plr) end
+        end
+    end
+end
+
+local function findMapObjects(kind)
+    local map = getCurrentMap()
+    if not map then return {} end
+    local patterns = {
+        PC = {"computer", "pc"}, Tube = {"freeze", "tube", "pod"},
+        Door = {"door"}, Exit = {"exit"},
+    }
+    local found = {}
+    for _, object in ipairs(map:GetDescendants()) do
+        local lower = string.lower(object.Name)
+        local matches = false
+        for _, pattern in ipairs(patterns[kind] or {}) do
+            if string.find(lower, pattern, 1, true) then matches = true break end
+        end
+        if matches and (object:IsA("Model") or object:IsA("BasePart")) then
+            table.insert(found, object)
+        end
+    end
+    return found
+end
+
+local function clearMapHighlights(kind)
+    for object, highlight in pairs(MapHighlights) do
+        if not kind or highlight:GetAttribute("XelahotKind") == kind then
+            if highlight and highlight.Parent then highlight:Destroy() end
+            MapHighlights[object] = nil
+        end
+    end
+end
+
+local function refreshMapESP(kind, enabled)
+    if not enabled then clearMapHighlights(kind) return end
+    local colors = {
+        PC = Color3.fromRGB(0, 160, 255), Tube = Color3.fromRGB(0, 220, 255),
+        Door = Color3.fromRGB(255, 190, 40), Exit = Color3.fromRGB(70, 255, 110),
+    }
+    for _, object in ipairs(findMapObjects(kind)) do
+        if not MapHighlights[object] then
+            local highlight = Instance.new("Highlight")
+            highlight.Name = "Xelahot" .. kind .. "Highlight"
+            highlight.Adornee = object
+            highlight.FillColor = colors[kind]
+            highlight.OutlineColor = Color3.new(1, 1, 1)
+            highlight.FillTransparency = 0.55
+            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            highlight:SetAttribute("XelahotKind", kind)
+            highlight.Parent = Workspace
+            MapHighlights[object] = highlight
+        end
+    end
+end
+
+-- Linhas 2D feitas com Frames (sem Drawing/executor APIs).
+local function makeLine(name)
+    local line = Instance.new("Frame")
+    line.Name = name
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.BorderSizePixel = 0
+    line.BackgroundColor3 = Color3.fromRGB(80, 255, 120)
+    line.Visible = false
+    line.Parent = overlay
+    return line
+end
+
+local ESPDrawings = {}
+local function getDrawing(plr)
+    if ESPDrawings[plr] then return ESPDrawings[plr] end
+    local record = {box = {}, skeleton = {}, tracer = makeLine("Tracer_" .. plr.Name)}
+    for i = 1, 8 do record.box[i] = makeLine("Box_" .. plr.Name .. "_" .. i) end
+    for i = 1, 15 do record.skeleton[i] = makeLine("Skeleton_" .. plr.Name .. "_" .. i) end
+    ESPDrawings[plr] = record
+    return record
+end
+
+local function hideRecord(record)
+    if not record then return end
+    if record.tracer then record.tracer.Visible = false end
+    for _, line in ipairs(record.box) do line.Visible = false end
+    for _, line in ipairs(record.skeleton) do line.Visible = false end
+end
+
+local function setLine(line, from, to, color, thickness)
+    local delta = to - from
+    line.Position = UDim2.fromOffset((from.X + to.X) / 2, (from.Y + to.Y) / 2)
+    line.Size = UDim2.fromOffset(math.max(1, delta.Magnitude), thickness or 2)
+    line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+    line.BackgroundColor3 = color or Color3.fromRGB(80, 255, 120)
+    line.Visible = true
+end
+
+local function project(worldPosition)
+    local camera = Workspace.CurrentCamera
+    if not camera then return nil end
+    local point, visible = camera:WorldToViewportPoint(worldPosition)
+    if not visible or point.Z <= 0 then return nil end
+    return Vector2.new(point.X, point.Y)
+end
+
+local SkeletonSegments = {
+    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
+    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
+    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
+    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"},
+    {"Head", "Torso"},
+}
+
+local function renderPlayerOverlays()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then
+            local record = getDrawing(plr)
+            local character = getCharacter(plr)
+            local root = character and getRoot(plr)
+            if not character or not root then hideRecord(record) else
+                local root2d = project(root.Position)
+                if FeatureState.Tracers and root2d then
+                    local camera = Workspace.CurrentCamera
+                    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+                    setLine(record.tracer, Vector2.new(viewport.X / 2, viewport.Y), root2d, Color3.fromRGB(90, 255, 120), 2)
+                else record.tracer.Visible = false end
+
+                if FeatureState.BoxESP then
+                    local cf, size = character:GetBoundingBox()
+                    local points = {}
+                    for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
+                        local p = project((cf * CFrame.new(size.X*x/2, size.Y*y/2, size.Z*z/2)).Position)
+                        if p then table.insert(points, p) end
+                    end end end
+                    if #points >= 4 then
+                        local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+                        for _, p in ipairs(points) do minX, minY = math.min(minX,p.X), math.min(minY,p.Y); maxX, maxY = math.max(maxX,p.X), math.max(maxY,p.Y) end
+                        local a,b,c,d = Vector2.new(minX,minY), Vector2.new(maxX,minY), Vector2.new(maxX,maxY), Vector2.new(minX,maxY)
+                        setLine(record.box[1],a,b); setLine(record.box[2],b,c); setLine(record.box[3],c,d); setLine(record.box[4],d,a)
+                        for i=5,8 do record.box[i].Visible = false end
+                    else for _, line in ipairs(record.box) do line.Visible = false end end
+                else for _, line in ipairs(record.box) do line.Visible = false end end
+
+                if FeatureState.SkeletonESP then
+                    local used = 0
+                    for _, segment in ipairs(SkeletonSegments) do
+                        local partA = character:FindFirstChild(segment[1]) or (segment[1] == "UpperTorso" and character:FindFirstChild("Torso"))
+                        local partB = character:FindFirstChild(segment[2]) or (segment[2] == "LowerTorso" and character:FindFirstChild("Torso"))
+                        local p1 = partA and project(partA.Position)
+                        local p2 = partB and project(partB.Position)
+                        if p1 and p2 then used += 1; setLine(record.skeleton[used], p1, p2, Color3.fromRGB(80,255,120), 2) end
+                    end
+                    for i=used+1,#record.skeleton do record.skeleton[i].Visible = false end
+                else for _, line in ipairs(record.skeleton) do line.Visible = false end end
+            end
+        end
+    end
+end
+
+local crosshairGui = Instance.new("Frame")
+crosshairGui.Name = "Crosshair"
+crosshairGui.BackgroundTransparency = 1
+crosshairGui.AnchorPoint = Vector2.new(0.5,0.5)
+crosshairGui.Position = UDim2.fromScale(0.5,0.5)
+crosshairGui.Size = UDim2.fromOffset(1,1)
+crosshairGui.Visible = false
+crosshairGui.Parent = overlay
+local crosshairParts = {}
+for i=1,4 do
+    local part = Instance.new("Frame")
+    part.BorderSizePixel = 0
+    part.BackgroundColor3 = Color3.new(1,1,1)
+    part.Parent = crosshairGui
+    crosshairParts[i] = part
+end
+local function updateCrosshair()
+    local s,g,t = CrosshairSize,CrosshairGap,CrosshairThickness
+    crosshairParts[1].Size = UDim2.fromOffset(t,s); crosshairParts[1].Position = UDim2.fromOffset(-t/2,-g-s)
+    crosshairParts[2].Size = UDim2.fromOffset(t,s); crosshairParts[2].Position = UDim2.fromOffset(-t/2,g)
+    crosshairParts[3].Size = UDim2.fromOffset(s,t); crosshairParts[3].Position = UDim2.fromOffset(-g-s,-t/2)
+    crosshairParts[4].Size = UDim2.fromOffset(s,t); crosshairParts[4].Position = UDim2.fromOffset(g,-t/2)
+end
+updateCrosshair()
+
+local function setMovement()
+    local humanoid = getHumanoid(player)
+    if not humanoid then return end
+    if FeatureState.SpeedEnabled then humanoid.WalkSpeed = CurrentSpeed end
+    if FeatureState.JumpEnabled then humanoid.UseJumpPower = true; humanoid.JumpPower = CurrentJump end
+end
+
+player.CharacterAdded:Connect(function()
+    task.wait(0.5)
+    setMovement()
+    refreshPlayerESP()
+end)
+
+local function getBeastCharacter()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local char = plr.Character
+        if char and char:FindFirstChild("BeastPowers") then return char end
+    end
+end
+
+local function fireBeastAction(action)
+    local beast = getBeastCharacter()
+    local powers = beast and beast:FindFirstChild("BeastPowers")
+    local remote = powers and powers:FindFirstChild("PowersEvent")
+    if remote and remote:IsA("RemoteEvent") then remote:FireServer(action); return true end
+    notify("Remote BeastPowers/PowersEvent não encontrado.")
+    return false
+end
+
+local function unropePlayer()
+    local beast = getBeastCharacter()
+    local hammer = beast and beast:FindFirstChild("Hammer")
+    local remote = hammer and hammer:FindFirstChild("HammerEvent")
+    if remote and remote:IsA("RemoteEvent") then remote:FireServer("HammerClick", true); return true end
+    notify("Remote Hammer/HammerEvent não encontrado.")
+    return false
+end
+
+local function ropeNearestRagdolled()
+    local beast = getBeastCharacter()
+    local hammer = beast and beast:FindFirstChild("Hammer")
+    local remote = hammer and hammer:FindFirstChild("HammerEvent")
+    local beastRoot = beast and (beast:FindFirstChild("HumanoidRootPart") or beast:FindFirstChild("Torso"))
+    if not remote or not beastRoot then return end
+    local now = os.clock()
+    for _, target in ipairs(Players:GetPlayers()) do
+        if target ~= player and target.Character then
+            local stats = target:FindFirstChild("TempPlayerStatsModule")
+            local ragdoll = stats and stats:FindFirstChild("Ragdoll")
+            local root = target.Character:FindFirstChild("HumanoidRootPart")
+            if ragdoll and ragdoll.Value and root and (root.Position - beastRoot.Position).Magnitude <= RopeMaxDistance then
+                if now - (RopeDebounce[target] or 0) >= 1.2 then
+                    RopeDebounce[target] = now
+                    remote:FireServer("HammerTieUp", root, root.Position)
+                end
+            end
+        end
+    end
+end
+
+local function setLoop(name, enabled, interval, callback)
+    if AutoLoops[name] then task.cancel(AutoLoops[name]); AutoLoops[name] = nil end
+    if not enabled then return end
+    AutoLoops[name] = task.spawn(function()
+        while FeatureState[name] do
+            pcall(callback)
+            task.wait(math.max(0.1, interval))
+        end
+        AutoLoops[name] = nil
+    end)
+end
+
+local function setSpectate(name)
+    local target = Players:FindFirstChild(name or "")
+    if not target or not getHumanoid(target) then notify("Jogador não encontrado."); return end
+    CurrentSpectate = target
+    FeatureState.Spectating = true
+    Workspace.CurrentCamera.CameraSubject = getHumanoid(target)
+end
+
+local function stopSpectate()
+    FeatureState.Spectating = false
+    CurrentSpectate = nil
+    local humanoid = getHumanoid(player)
+    if humanoid and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = humanoid end
+end
+
+local function setNoFog(enabled)
+    FeatureState.NoFog = enabled
+    if enabled then Lighting.FogStart = 0; Lighting.FogEnd = 1000000
+    else Lighting.FogStart = SavedLighting.FogStart; Lighting.FogEnd = SavedLighting.FogEnd end
+end
+
+local function setBlackFog(enabled)
+    FeatureState.BlackFog = enabled
+    if enabled then Lighting.Brightness = 0; Lighting.Ambient = Color3.new(0,0,0); Lighting.OutdoorAmbient = Color3.new(0,0,0)
+    else Lighting.Brightness = SavedLighting.Brightness; Lighting.Ambient = SavedLighting.Ambient; Lighting.OutdoorAmbient = SavedLighting.OutdoorAmbient end
+end
+
+local function applySoundBoost(enabled)
+    for _, sound in ipairs(game:GetDescendants()) do
+        if sound:IsA("Sound") then
+            if enabled then
+                if sound:GetAttribute("XelahotOriginalVolume") == nil then sound:SetAttribute("XelahotOriginalVolume", sound.Volume) end
+                sound.Volume = math.clamp((sound:GetAttribute("XelahotOriginalVolume") or sound.Volume) * 1.8, 0, 10)
+            else
+                local original = sound:GetAttribute("XelahotOriginalVolume")
+                if original ~= nil then sound.Volume = original; sound:SetAttribute("XelahotOriginalVolume", nil) end
+            end
+        end
+    end
+end
+
+local function doFlop()
+    local humanoid = getHumanoid(player)
+    if not humanoid then return end
+    humanoid:ChangeState(Enum.HumanoidStateType.Physics)
+    task.delay(0.45, function()
+        if humanoid.Parent then humanoid:ChangeState(Enum.HumanoidStateType.GettingUp) end
+    end)
+end
+
+-- Status HUD geral (mantido separado dos timers detalhados).
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Name = "XelahotStatus"
+statusLabel.BackgroundColor3 = Color3.fromRGB(0,0,0)
+statusLabel.BackgroundTransparency = 0.35
+statusLabel.BorderSizePixel = 0
+statusLabel.TextColor3 = Color3.new(1,1,1)
+statusLabel.Font = Enum.Font.GothamBold
+statusLabel.TextSize = 13
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Size = UDim2.fromOffset(300,26)
+statusLabel.Position = UDim2.new(0,12,0,12)
+statusLabel.Visible = false
+statusLabel.Parent = overlay
+local function updateStatusHUD()
+    local status=ReplicatedStorage:FindFirstChild("GameStatus")
+    local active=ReplicatedStorage:FindFirstChild("IsGameActive")
+    local text=status and tostring(status.Value) or (active and (active.Value and "Partida ativa" or "Aguardando partida") or "Status indisponível")
+    local hum=getHumanoid(player)
+    if hum then text ..= "  |  HP " .. math.floor(hum.Health) end
+    statusLabel.Text="  "..text
+end
+
+-- Timers e progresso detalhado portados do FTFX para o estilo Xelahot.
+-- Todos os indicadores são locais; os valores são lidos dos objetos replicados da experiência.
+local TimerSettings = {
+    PC = false, Exit = false, Door = false, Getup = false,
+    Runner = false, Health = false, Headstart = false,
+    PCSeconds = false, ExitSeconds = false, DoorSeconds = false,
+    ShowOpener = true, HealthSeconds = true, HealthName = false,
+    RunnerSeconds = true, SmoothGetup = true, GetupWindow = 0.30,
+    UpdateRate = 0.03,
+}
+local ProgressObjects = {computers={}, doors={}, exits={}}
+local ProgressBillboards = {}
+local HealthBillboards = {}
+local GetupBillboards = {}
+local RunnerBillboards = {}
+local HeadstartGui, HeadstartConnection
+local HeadstartTriggered = false
+local ProgressScanAt = 0
+local ProgressUpdateAt = 0
+local LastRunnerValues = {}
+local RunnerStates = {}
+local GetupConnections = {}
+local GetupUpdateAt = 0
+local GETUP_DURATION = 28
+
+local function timerColor(kind)
+    if kind == "computer" then return Color3.fromRGB(255,255,255) end
+    if kind == "exit" then return Color3.fromRGB(85,255,127) end
+    return Color3.fromRGB(133,88,0)
+end
+local function getAdornee(object)
+    if object:IsA("BasePart") then return object end
+    if object:IsA("Model") then
+        return object.PrimaryPart or object:FindFirstChildWhichIsA("BasePart", true)
+    end
+    return nil
+end
+local function clearProgressBillboards()
+    for object, gui in pairs(ProgressBillboards) do
+        if gui and gui.Parent then gui:Destroy() end
+        ProgressBillboards[object] = nil
+    end
+end
+local function makeProgressBillboard(object, kind)
+    local adornee = getAdornee(object)
+    if not adornee then return nil end
+    local old = ProgressBillboards[object]
+    if old and old.Parent then return old end
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "XelahotProgress_" .. kind
+    gui.Adornee = adornee
+    gui.AlwaysOnTop = true
+    gui.LightInfluence = 0
+    gui.Size = UDim2.fromOffset(kind == "door" and 150 or 190, 52)
+    gui.StudsOffset = Vector3.new(0, kind == "computer" and 7 or 3, 0)
+    gui.Enabled = false
+    gui.Parent = playerGui
+    local name = Instance.new("TextLabel")
+    name.Name = "Opener"
+    name.BackgroundTransparency = 1
+    name.Size = UDim2.new(1,0,0,18)
+    name.Position = UDim2.fromOffset(0,0)
+    name.Font = Enum.Font.GothamBold
+    name.TextSize = 12
+    name.TextColor3 = Color3.fromRGB(255,255,0)
+    name.TextStrokeTransparency = 0.4
+    name.Text = ""
+    name.Parent = gui
+    local pct = Instance.new("TextLabel")
+    pct.Name = "Percentage"
+    pct.BackgroundTransparency = 1
+    pct.Size = UDim2.new(1,0,0,18)
+    pct.Position = UDim2.fromOffset(0,17)
+    pct.Font = Enum.Font.GothamBold
+    pct.TextSize = 13
+    pct.TextColor3 = timerColor(kind)
+    pct.TextStrokeTransparency = 0.35
+    pct.Text = "0.0%"
+    pct.Parent = gui
+    local back = Instance.new("Frame")
+    back.Name = "Bar"
+    back.BorderSizePixel = 0
+    back.BackgroundColor3 = Color3.fromRGB(32,32,32)
+    back.BackgroundTransparency = 0.25
+    back.Size = UDim2.new(1,-18,0,8)
+    back.Position = UDim2.fromOffset(9,39)
+    back.Parent = gui
+    local fill = Instance.new("Frame")
+    fill.Name = "Fill"
+    fill.BorderSizePixel = 0
+    fill.BackgroundColor3 = timerColor(kind)
+    fill.Size = UDim2.new(0,0,1,0)
+    fill.Parent = back
+    ProgressBillboards[object] = gui
+    return gui
+end
+local function validMapObject(obj)
+    return (obj:IsA("Model") or obj:IsA("BasePart")) and getAdornee(obj) ~= nil
+end
+local function scanProgressObjects()
+    local map = getCurrentMap()
+    if not map then
+        clearProgressBillboards()
+        ProgressObjects = {computers={},doors={},exits={}}
+        return
+    end
+    local nextObjects = {computers={},doors={},exits={}}
+    for _, obj in ipairs(map:GetDescendants()) do
+        local n = obj.Name:lower()
+        if not string.find(n,"trigger") and validMapObject(obj) then
+            local kind
+            if string.find(n,"computertable",1,true) then kind="computer"
+            elseif string.find(n,"exitdoor",1,true) then kind="exit"
+            elseif n=="singledoor" or n=="doubledoor" then kind="door" end
+            if kind then
+                local old = ProgressObjects[kind == "computer" and "computers" or (kind=="exit" and "exits" or "doors")][obj]
+                local record = old or {progress=0,lastProgress=0,lastUpdate=os.clock(),timeRemaining=nil,playerName="",hackerCount=0}
+                local bucket = kind=="computer" and nextObjects.computers or (kind=="exit" and nextObjects.exits or nextObjects.doors)
+                bucket[obj]=record
+                makeProgressBillboard(obj,kind)
+            end
+        end
+    end
+    for object, gui in pairs(ProgressBillboards) do
+        local still = nextObjects.computers[object] or nextObjects.doors[object] or nextObjects.exits[object]
+        if not still then if gui then gui:Destroy() end; ProgressBillboards[object]=nil end
+    end
+    ProgressObjects=nextObjects
+end
+local function nearestObject(position, bucket, maxDistance)
+    local best, bestDistance
+    for object in pairs(bucket) do
+        local part=getAdornee(object)
+        if part and part:IsDescendantOf(Workspace) then
+            local distance=(part.Position-position).Magnitude
+            if distance <= maxDistance and (not bestDistance or distance<bestDistance) then best,bestDistance=object,distance end
+        end
+    end
+    return best,bestDistance
+end
+local function estimateProgressTime(kind, progress, data)
+    if progress<=0 or progress>=1 then return nil end
+    if kind=="computer" then return ((1-progress)*50)/math.max(1,data.hackerCount or 1) end
+    if kind=="exit" then return (1-progress)*11 end
+    local elapsed=os.clock()-(data.lastUpdate or os.clock())
+    local delta=progress-(data.lastProgress or progress)
+    if delta>0 and elapsed>0.02 then return (1-progress)/(delta/elapsed) end
+    return (1-progress)*1.5
+end
+local function updateProgressBillboard(object, kind, data)
+    local gui=ProgressBillboards[object]
+    if not gui then return end
+    local enabled=(kind=="computer" and TimerSettings.PC) or (kind=="exit" and TimerSettings.Exit) or (kind=="door" and TimerSettings.Door)
+    gui.Enabled=enabled
+    if not enabled then return end
+    local progress=math.clamp(data.progress or 0,0,1)
+    local seconds=data.timeRemaining
+    local showSeconds=(kind=="computer" and TimerSettings.PCSeconds) or (kind=="exit" and TimerSettings.ExitSeconds) or (kind=="door" and TimerSettings.DoorSeconds)
+    local pct=gui:FindFirstChild("Percentage")
+    local bar=gui:FindFirstChild("Bar")
+    local fill=bar and bar:FindFirstChild("Fill")
+    local opener=gui:FindFirstChild("Opener")
+    if pct then pct.Text=string.format("%.1f%%",progress*100)..(showSeconds and seconds and seconds>0 and string.format(" | %.2fs",seconds) or "") end
+    if fill then fill.Size=UDim2.new(progress,0,1,0) end
+    if opener then
+        opener.Visible=kind~="computer" and TimerSettings.ShowOpener and data.playerName~=""
+        opener.Text=data.playerName or ""
+    end
+end
+local function isDoorLocked(door)
+    local trigger=door:FindFirstChild("DoorTrigger",true)
+    local sign=trigger and trigger:FindFirstChild("ActionSign",true)
+    if sign and sign:IsA("ValueBase") then return sign.Value~=11 end
+    return true
+end
+local function updateProgressTrackers()
+    local playersData={}
+    local hackerCounts={}
+    for computer in pairs(ProgressObjects.computers) do hackerCounts[computer]=0 end
+    for _,plr in ipairs(Players:GetPlayers()) do
+        local char=plr.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        local stats=plr:FindFirstChild("TempPlayerStatsModule")
+        if root and stats then
+            local action=stats:FindFirstChild("ActionProgress")
+            local ragdoll=stats:FindFirstChild("Ragdoll")
+            local anim=stats:FindFirstChild("CurrentAnimation")
+            local progress=action and tonumber(action.Value) or 0
+            if progress>0 and not (ragdoll and ragdoll.Value) then
+                local animation=anim and tostring(anim.Value) or ""
+                table.insert(playersData,{player=plr,position=root.Position,progress=math.clamp(progress,0,1),animation=animation})
+                if animation=="Typing" then
+                    local pc=nearestObject(root.Position,ProgressObjects.computers,15)
+                    if pc then hackerCounts[pc]=(hackerCounts[pc] or 0)+1 end
+                end
+            end
+        end
+    end
+    for pc,data in pairs(ProgressObjects.computers) do data.hackerCount=hackerCounts[pc] or 0; data.playerName="" end
+    for _,data in pairs(ProgressObjects.doors) do data.playerName="" end
+    for _,data in pairs(ProgressObjects.exits) do data.playerName="" end
+    for _,entry in ipairs(playersData) do
+        local pc=entry.animation=="Typing" and nearestObject(entry.position,ProgressObjects.computers,15) or nil
+        local door=nearestObject(entry.position,ProgressObjects.doors,8)
+        local exit=nearestObject(entry.position,ProgressObjects.exits,20)
+        local function apply(object,kind)
+            if not object then return end
+            local bucket=kind=="computer" and ProgressObjects.computers or (kind=="door" and ProgressObjects.doors or ProgressObjects.exits)
+            local data=bucket[object]
+            if not data then return end
+            local now=os.clock()
+            data.lastProgress=data.progress or 0
+            data.lastUpdate=data.lastUpdate or now
+            data.progress=entry.progress
+            data.playerName=entry.player.Name
+            data.timeRemaining=estimateProgressTime(kind,entry.progress,data)
+            data.lastUpdate=now
+        end
+        if pc then apply(pc,"computer") end
+        if door then apply(door,"door") end
+        if exit then apply(exit,"exit") end
+    end
+    for door,data in pairs(ProgressObjects.doors) do
+        if data.playerName=="" then data.progress=isDoorLocked(door) and 0 or 1; data.timeRemaining=nil end
+    end
+    for exit,data in pairs(ProgressObjects.exits) do
+        if data.playerName=="" then
+            local trigger=exit:FindFirstChild("ExitDoorTrigger",true) or exit:FindFirstChild("Trigger",true)
+            data.progress=trigger and 0 or 1; data.timeRemaining=nil
+        end
+    end
+    for object,data in pairs(ProgressObjects.computers) do updateProgressBillboard(object,"computer",data) end
+    for object,data in pairs(ProgressObjects.doors) do updateProgressBillboard(object,"door",data) end
+    for object,data in pairs(ProgressObjects.exits) do updateProgressBillboard(object,"exit",data) end
+end
+
+local function removeBillboard(registry, plr)
+    local gui=registry[plr]
+    if gui and gui.Parent then gui:Destroy() end
+    registry[plr]=nil
+end
+local function makePlayerTimerBillboard(plr, name, offset, height)
+    local char=plr.Character
+    local head=char and char:FindFirstChild("Head")
+    if not head then return nil end
+    local gui=Instance.new("BillboardGui")
+    gui.Name=name; gui.Adornee=head; gui.AlwaysOnTop=true; gui.LightInfluence=0
+    gui.Size=UDim2.fromOffset(130,height or 24); gui.StudsOffset=Vector3.new(0,offset or 3,0); gui.Parent=playerGui
+    local label=Instance.new("TextLabel")
+    label.Name="Label"; label.Size=UDim2.fromScale(1,1); label.BackgroundTransparency=1
+    label.Font=Enum.Font.GothamBold; label.TextSize=15; label.TextColor3=Color3.new(1,1,1)
+    label.TextStrokeTransparency=0; label.TextStrokeColor3=Color3.new(0,0,0); label.Parent=gui
+    return gui,label
+end
+local function updateHealthTimers()
+    for _,plr in ipairs(Players:GetPlayers()) do
+        if plr~=player and TimerSettings.Health then
+            local char=plr.Character
+            local head=char and char:FindFirstChild("Head")
+            local stats=plr:FindFirstChild("TempPlayerStatsModule")
+            if head and stats then
+                local gui=HealthBillboards[plr]
+                if gui and gui.Adornee~=head then removeBillboard(HealthBillboards,plr); gui=nil end
+                if not gui or not gui.Parent then gui=makePlayerTimerBillboard(plr,"XelahotHealthTimer",4,TimerSettings.HealthName and 42 or 24); HealthBillboards[plr]=gui end
+                if gui then
+                    gui.Size=UDim2.fromOffset(130,TimerSettings.HealthName and 42 or 24)
+                    local label=gui:FindFirstChild("Label")
+                    local captured=stats:FindFirstChild("Captured")
+                    local action=stats:FindFirstChild("ActionProgress")
+                    local health=stats:FindFirstChild("Health")
+                    local hum=char:FindFirstChildOfClass("Humanoid")
+                    local hp=(health and tonumber(health.Value)) or (hum and hum.Health) or 0
+                    local maxHp=(hum and hum.MaxHealth) or 100
+                    local pct=maxHp>0 and math.clamp(hp/maxHp*100,0,100) or 0
+                    local seconds=(captured and captured.Value and action) and ((1-math.clamp(action.Value,0,1))*50) or (hp*0.5)
+                    local color=pct<=50 and Color3.fromRGB(220,55,55) or Color3.fromRGB(0,195,255)
+                    if label then label.TextColor3=color; label.Text=(TimerSettings.HealthName and (plr.DisplayName.."\n") or "")..(TimerSettings.HealthSeconds and string.format("%.2fs",seconds) or string.format("%.1f%%",pct)); end
+                end
+            else removeBillboard(HealthBillboards,plr) end
+        else removeBillboard(HealthBillboards,plr) end
+    end
+end
+local function updateGetupTimers()
+    for _,plr in ipairs(Players:GetPlayers()) do
+        local stats=plr:FindFirstChild("TempPlayerStatsModule")
+        local ragdoll=stats and stats:FindFirstChild("Ragdoll")
+        local action=stats and stats:FindFirstChild("ActionProgress")
+        if TimerSettings.Getup and ragdoll and ragdoll.Value and action and plr.Character then
+            local gui=GetupBillboards[plr]
+            local head=plr.Character:FindFirstChild("Head")
+            if gui and gui.Adornee~=head then removeBillboard(GetupBillboards,plr); gui=nil end
+            if not gui or not gui.Parent then gui=makePlayerTimerBillboard(plr,"XelahotGetupTimer",3,24); GetupBillboards[plr]=gui end
+            local label=gui and gui:FindFirstChild("Label")
+            if label then
+                local real=math.clamp(tonumber(action.Value) or 0,0,1)
+                local now=os.clock()
+                local track=GetupConnections[plr]
+                if type(track)~="table" then track={lastReal=real,lastChange=now}; GetupConnections[plr]=track end
+                if math.abs(real-(track.lastReal or real))>0.0001 then track.lastReal=real; track.lastChange=now end
+                local display=real
+                if TimerSettings.SmoothGetup then display=math.min(1,real+((now-(track.lastChange or now))/GETUP_DURATION)) end
+                local remaining=math.max(0,(1-display)*GETUP_DURATION)
+                label.Text=string.format("GETUP %.3fs",remaining)
+                label.TextColor3=remaining<=TimerSettings.GetupWindow and Color3.fromRGB(34,255,0) or Color3.fromRGB(255,0,0)
+            end
+        else removeBillboard(GetupBillboards,plr); GetupConnections[plr]=nil end
+    end
+end
+local function updateRunnerTimer()
+    local beast
+    for _,plr in ipairs(Players:GetPlayers()) do
+        local char=plr.Character
+        local powers=char and char:FindFirstChild("BeastPowers")
+        if powers then beast=plr; break end
+    end
+    for plr,gui in pairs(RunnerBillboards) do if plr~=beast then removeBillboard(RunnerBillboards,plr) end end
+    if not TimerSettings.Runner or not beast then
+        if beast then removeBillboard(RunnerBillboards,beast) end
+        return
+    end
+    local char=beast.Character
+    local powers=char and char:FindFirstChild("BeastPowers")
+    local valueObj=powers and powers:FindFirstChildOfClass("NumberValue")
+    if not valueObj then return end
+    local v=math.clamp(valueObj.Value,0,1)
+    local prev=LastRunnerValues[beast.UserId] or v
+    local state=RunnerStates[beast.UserId] or "cooldown"
+    if v<prev and v<1 then state="active" elseif v>prev or v>=1 then state="cooldown" end
+    RunnerStates[beast.UserId]=state; LastRunnerValues[beast.UserId]=v
+    local gui=RunnerBillboards[beast]
+    local head=char and char:FindFirstChild("Head")
+    if gui and gui.Adornee~=head then removeBillboard(RunnerBillboards,beast); gui=nil end
+    if not gui or not gui.Parent then gui=makePlayerTimerBillboard(beast,"XelahotRunnerTimer",3,24); RunnerBillboards[beast]=gui end
+    local label=gui and gui:FindFirstChild("Label")
+    if label then
+        local text
+        if TimerSettings.RunnerSeconds then
+            if v>=1 then text="RUNNER FULL" elseif state=="active" then text=string.format("RUNNER %.3fs",v*3) else text=string.format("RUNNER %.3fs",(1-v)*22) end
+        else text=string.format("RUNNER %.1f%%",v*100) end
+        label.Text=text
+    end
+end
+local function stopHeadstart()
+    if HeadstartConnection then HeadstartConnection:Disconnect(); HeadstartConnection=nil end
+    if HeadstartGui then HeadstartGui:Destroy(); HeadstartGui=nil end
+end
+local function startHeadstart()
+    if not TimerSettings.Headstart then return end
+    stopHeadstart()
+    HeadstartGui=Instance.new("ScreenGui"); HeadstartGui.Name="XelahotHeadstartTimer"; HeadstartGui.ResetOnSpawn=false; HeadstartGui.Parent=playerGui
+    local label=Instance.new("TextLabel"); label.Name="Timer"; label.AnchorPoint=Vector2.new(0.5,0.5); label.Position=UDim2.fromScale(0.5,0.78); label.Size=UDim2.fromScale(0.25,0.07)
+    label.BackgroundTransparency=1; label.Font=Enum.Font.GothamBold; label.TextScaled=true; label.TextColor3=Color3.new(1,1,1); label.TextStrokeTransparency=0; label.Parent=HeadstartGui
+    local remaining=15.5
+    HeadstartConnection=RunService.Heartbeat:Connect(function(dt)
+        if not TimerSettings.Headstart or not label.Parent then stopHeadstart(); return end
+        remaining-=dt
+        if remaining<=0 then label.Text="0.000"; stopHeadstart(); return end
+        label.Text=string.format("HEADSTART %.3f",remaining)
+    end)
+end
+
+local function setTimerOption(option,value)
+    TimerSettings[option]=value
+    if option=="PC" or option=="Exit" or option=="Door" then
+        for object,gui in pairs(ProgressBillboards) do
+            local kind=gui.Name:match("XelahotProgress_(.+)")
+            local enabled=(kind=="computer" and TimerSettings.PC) or (kind=="exit" and TimerSettings.Exit) or (kind=="door" and TimerSettings.Door)
+            gui.Enabled=enabled
+        end
+    elseif option=="Health" and not value then
+        for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
+    elseif option=="Getup" and not value then
+        for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+        GetupConnections={}
+    elseif option=="Runner" and not value then
+        for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
+    elseif option=="Headstart" and not value then stopHeadstart() end
+end
+
+-- Loop único para atualizar todos os indicadores e evitar múltiplas conexões concorrentes.
+task.spawn(function()
+    while overlay.Parent do
+        local now=os.clock()
+        if now-ProgressScanAt>=3 then ProgressScanAt=now; pcall(scanProgressObjects) end
+        if now-ProgressUpdateAt>=0.10 then
+            ProgressUpdateAt=now
+            if TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door then pcall(updateProgressTrackers) end
+            if TimerSettings.Health then pcall(updateHealthTimers) end
+            if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
+            if TimerSettings.Runner then pcall(updateRunnerTimer) end
+        end
+        local status=ReplicatedStorage:FindFirstChild("GameStatus")
+        if status and status.Value=="15 SEC HEAD START" then
+            if TimerSettings.Headstart and not HeadstartTriggered then HeadstartTriggered=true; startHeadstart() end
+        else
+            HeadstartTriggered=false
+        end
+        task.wait(0.03)
+    end
+    stopHeadstart(); clearProgressBillboards()
+    for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
+    for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+    for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
+end)
+
+-- Cleanup e atualizações contínuas.
+RunService.RenderStepped:Connect(function()
+    if FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP then renderPlayerOverlays() end
+    if FeatureState.Crosshair then crosshairGui.Visible = true else crosshairGui.Visible = false end
+    if FeatureState.PlayerESP then
+        for plr, record in pairs(PlayerHighlights) do
+            local label = record[2] and record[2]:FindFirstChildOfClass("TextLabel")
+            local root = getRoot(plr)
+            if label and root then
+                local myRoot = getRoot(player)
+                local distance = myRoot and math.floor((root.Position-myRoot.Position).Magnitude) or 0
+                local role = plr.Character and plr.Character:FindFirstChild("BeastPowers") and " [BEAST]" or ""
+                label.Text = plr.DisplayName .. role .. "  " .. distance .. "m"
+            end
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(function() task.wait(0.6); if FeatureState.PlayerESP then addPlayerESP(plr) end end)
+end)
+Players.PlayerRemoving:Connect(function(plr)
+    removeBillboard(HealthBillboards,plr)
+    removeBillboard(GetupBillboards,plr)
+    removeBillboard(RunnerBillboards,plr)
+    GetupConnections[plr]=nil
+    LastRunnerValues[plr.UserId]=nil
+    RunnerStates[plr.UserId]=nil
+    removePlayerESP(plr)
+    local record = ESPDrawings[plr]
+    if record then
+        hideRecord(record)
+        for _, line in ipairs(record.box) do line:Destroy() end
+        for _, line in ipairs(record.skeleton) do line:Destroy() end
+        record.tracer:Destroy()
+        ESPDrawings[plr] = nil
+    end
+end)
+
+-- UI Xelahot: nomes e estrutura em páginas, sem importar Obsidian/ícones do FTFX.
 addPage(1, {
-    {
-        type = "toggle",
-        title = "Feature A",
-        description = "Exemplo de alternancia visual.",
-        isOn = false,
-        callback = function(value)
-            print("Feature A:", value)
-        end,
-    },
-    {
-        type = "toggle",
-        title = "Feature B",
-        description = "Outro exemplo de alternancia.",
-        isOn = true,
-        callback = function(value)
-            print("Feature B:", value)
-        end,
-    },
-    {
-        type = "slider",
-        title = "Value",
-        description = "Controle demonstrativo de valor.",
-        isFloating = true,
-        defaultValue = 2.5,
-        minValue = 0,
-        maxValue = 10,
-        callback = function(value)
-            print("Value:", value)
-        end,
-    },
-    {
-        type = "textfield",
-        title = "Player Name",
-        description = "Campo de texto demonstrativo.",
-        defaultValue = "guest",
-        callback = function(value)
-            print("Player Name:", value)
-        end,
-    },
-    {
-        type = "invoke",
-        title = "Test Button",
-        description = "Botao demonstrativo.",
-        callback = function()
-            print("Botao pressionado.")
-        end,
-    },
-    {
-        type = "page",
-        title = "Advanced",
-        targetPage = 2,
-    },
+    {type="toggle", title="Player ESP", description="Highlight, nome, função e distância dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
+    {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
+    {type="toggle", title="Box ESP", description="Caixa 2D ao redor dos personagens.", callback=function(v) FeatureState.BoxESP=v end},
+    {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
+    {type="toggle", title="Computer ESP", description="Destaca computadores no CurrentMap.", callback=function(v) FeatureState.PCESP=v; refreshMapESP("PC",v) end},
+    {type="toggle", title="Tube ESP", description="Destaca tubos/cápsulas no CurrentMap.", callback=function(v) FeatureState.TubeESP=v; refreshMapESP("Tube",v) end},
+    {type="toggle", title="Door ESP", description="Destaca portas no CurrentMap.", callback=function(v) FeatureState.DoorESP=v; refreshMapESP("Door",v) end},
+    {type="toggle", title="Exit ESP", description="Destaca saídas no CurrentMap.", callback=function(v) FeatureState.ExitESP=v; refreshMapESP("Exit",v) end},
+    {type="page", title="ESP Customization", targetPage=5},
 })
 
 addPage(2, {
-    {
-        type = "toggle",
-        title = "Option X",
-        description = "Opcao demonstrativa da segunda pagina.",
-        isOn = false,
-        callback = function(value)
-            print("Option X:", value)
-        end,
-    },
-    {
-        type = "slider",
-        title = "FOV",
-        description = "Slider demonstrativo, sem alterar o campo de visao.",
-        isFloating = false,
-        defaultValue = 70,
-        minValue = 30,
-        maxValue = 120,
-        callback = function(value)
-            print("FOV:", value)
-        end,
-    },
-    {
-        type = "page",
-        title = "Back to Main",
-        targetPage = 1,
-    },
+    {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
+    {type="toggle", title="Walkspeed Detector", description="Exibe a velocidade local no HUD.", callback=function(v) if v then statusLabel.Visible=true end end},
+    {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
+    {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
+    {type="invoke", title="Refresh Map ESP", description="Atualiza os destaques dos objetos do mapa.", callback=function() refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP) end},
+    {type="page", title="Gadget Customization", targetPage=6},
 })
+
+addPage(3, {
+    {type="textfield", title="Spectate Player", description="Digite o nome exato do jogador.", defaultValue=""},
+    {type="invoke", title="Start Spectate", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Spectate Player"); setSpectate(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Stop Spectate", callback=stopSpectate},
+    {type="slider", title="Camera FOV", description="Campo de visão local da câmera.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
+    {type="invoke", title="Reset Camera FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
+})
+
+addPage(4, {
+    {type="toggle", title="Enable Speed", description="Aplica WalkSpeed local; configure o servidor para replicação autoritativa.", callback=function(v) FeatureState.SpeedEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.WalkSpeed=16 end end end},
+    {type="slider", title="WalkSpeed", defaultValue=24,minValue=8,maxValue=80,callback=function(v) CurrentSpeed=v; if FeatureState.SpeedEnabled then setMovement() end end},
+    {type="toggle", title="Enable Jump", description="Aplica JumpPower local.", callback=function(v) FeatureState.JumpEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.JumpPower=50 end end end},
+    {type="slider", title="Jump Power", defaultValue=50,minValue=20,maxValue=120,callback=function(v) CurrentJump=v; if FeatureState.JumpEnabled then setMovement() end end},
+    {type="invoke", title="Reset Movement", callback=function() FeatureState.SpeedEnabled=false; FeatureState.JumpEnabled=false; local h=getHumanoid(player); if h then h.WalkSpeed=16; h.JumpPower=50 end end},
+    {type="toggle", title="No Fog", description="Desativa neblina local.", callback=setNoFog},
+    {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
+    {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
+})
+
+addPage(5, {
+    {type="slider", title="Crosshair Size", defaultValue=8,minValue=2,maxValue=30,callback=function(v) CrosshairSize=v; updateCrosshair() end},
+    {type="slider", title="Crosshair Gap", defaultValue=5,minValue=0,maxValue=25,callback=function(v) CrosshairGap=v; updateCrosshair() end},
+    {type="slider", title="Crosshair Thickness", defaultValue=2,minValue=1,maxValue=8,callback=function(v) CrosshairThickness=v; updateCrosshair() end},
+    {type="toggle", title="Crosshair Enabled", callback=function(v) FeatureState.Crosshair=v; crosshairGui.Visible=v end},
+    {type="invoke", title="Reset ESP/Crosshair", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
+})
+
+addPage(6, {
+    {type="toggle", title="PC Progress", description="Barra de progresso, porcentagem, quantidade de hackers e tempo estimado nos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
+    {type="toggle", title="Exit Progress", description="Progresso da abertura das saídas com porcentagem e estimativa de tempo.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
+    {type="toggle", title="Door Progress", description="Progresso de abertura das portas, nome de quem está abrindo e estimativa.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
+    {type="toggle", title="Getup Timer", description="Contagem regressiva de recuperação dos jogadores em ragdoll, com janela de cor configurável.", callback=function(v) setTimerOption("Getup",v) end},
+    {type="toggle", title="Runner Timer", description="Mostra carga/tempo de recuperação da habilidade Runner do Beast.", callback=function(v) setTimerOption("Runner",v) end},
+    {type="toggle", title="Health Timer", description="Mostra vida ou tempo restante dos jogadores e jogadores capturados.", callback=function(v) setTimerOption("Health",v) end},
+    {type="toggle", title="Headstart Tracker", description="Inicia a contagem regressiva quando GameStatus indica 15 SEC HEAD START.", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
+    {type="page", title="Timer Customization", targetPage=9},
+    {type="invoke", title="Rescan Progress Objects", description="Refaz a busca por computadores, portas e saídas no mapa atual.", callback=scanProgressObjects},
+})
+
+addPage(9, {
+    {type="toggle", title="PC Display Seconds", description="Inclui a estimativa de segundos na barra de computador.", callback=function(v) TimerSettings.PCSeconds=v end},
+    {type="toggle", title="Exit Display Seconds", description="Inclui a estimativa de segundos na barra de saída.", callback=function(v) TimerSettings.ExitSeconds=v end},
+    {type="toggle", title="Door Display Seconds", description="Inclui a estimativa de segundos na barra de porta.", callback=function(v) TimerSettings.DoorSeconds=v end},
+    {type="toggle", title="Display Opener Name", description="Mostra quem está abrindo portas e saídas.", isOn=true, callback=function(v) TimerSettings.ShowOpener=v end},
+    {type="toggle", title="Health Display Seconds", description="Mostra tempo estimado em vez de porcentagem de vida.", isOn=true, callback=function(v) TimerSettings.HealthSeconds=v end},
+    {type="toggle", title="Health Display Name", description="Mostra o nome acima do indicador de vida.", callback=function(v) TimerSettings.HealthName=v end},
+    {type="toggle", title="Runner Display Seconds", description="Mostra estimativa de tempo em vez de porcentagem da carga Runner.", isOn=true, callback=function(v) TimerSettings.RunnerSeconds=v end},
+    {type="toggle", title="Smooth Getup Timer", description="Interpola visualmente a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v end},
+    {type="slider", title="Getup Hit Window", description="Limiar em segundos para mudar a cor do timer de recuperação.", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v end},
+    {type="slider", title="Getup Update Rate", description="Frequência de atualização visual em milissegundos.", defaultValue=30,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000 end},
+})
+
+addPage(7, {
+    {type="toggle", title="Never Fail Hacking", description="Envia SetPlayerMinigameResult(true) para o RemoteEvent da experiência enquanto ativo.", callback=function(v)
+        FeatureState.NeverFail=v
+        setLoop("NeverFail",v,0.1,function()
+            local remote=ReplicatedStorage:FindFirstChild("RemoteEvent")
+            if remote and remote:IsA("RemoteEvent") then remote:FireServer("SetPlayerMinigameResult",true) end
+        end)
+    end},
+    {type="invoke", title="Give Fatigue", description="Dispara a ação Jumped no PowersEvent do Beast.", callback=function() fireBeastAction("Jumped") end},
+    {type="toggle", title="Auto Fatigue", description="Repete Give Fatigue no intervalo configurado.", callback=function(v) FeatureState.AutoFatigue=v; setLoop("AutoFatigue",v,2,function() fireBeastAction("Jumped") end) end},
+    {type="slider", title="Fatigue Interval", defaultValue=2,minValue=0.2,maxValue=10,isFloating=true,callback=function(v) FeatureState.FatigueInterval=v; if FeatureState.AutoFatigue then setLoop("AutoFatigue",true,v,function() fireBeastAction("Jumped") end) end end},
+    {type="invoke", title="Use Beast Ability", description="Dispara Input no PowersEvent do Beast.", callback=function() fireBeastAction("Input") end},
+    {type="toggle", title="Auto Ability", callback=function(v) FeatureState.AutoAbility=v; setLoop("AutoAbility",v,3,function() fireBeastAction("Input") end) end},
+    {type="slider", title="Ability Interval", defaultValue=3,minValue=0.2,maxValue=15,isFloating=true,callback=function(v) FeatureState.AbilityInterval=v; if FeatureState.AutoAbility then setLoop("AutoAbility",true,v,function() fireBeastAction("Input") end) end end},
+    {type="invoke", title="Unrope Player", description="Dispara HammerClick no HammerEvent do Beast.", callback=unropePlayer},
+    {type="toggle", title="Auto Unrope", callback=function(v) FeatureState.AutoUnrope=v; setLoop("AutoUnrope",v,1,function() unropePlayer() end) end},
+    {type="toggle", title="Flop Helper", description="Alterna o estado Physics/GetUp do Humanoid local.", callback=function(v) FeatureState.FlopHelper=v; setLoop("FlopHelper",v,2,doFlop) end},
+    {type="invoke", title="Flop Now", callback=doFlop},
+})
+
+addPage(8, {
+    {type="textfield", title="Rope Target", description="Nome exato do jogador alvo.", defaultValue=""},
+    {type="invoke", title="Rope Selected Player", description="Usa HammerTieUp no alvo ragdolled selecionado.", callback=function()
+        local item=_G.XelahotUI and _G.XelahotUI.getItem("Rope Target")
+        local targetName=item and item.getValue and item.getValue() or ""
+        local target=Players:FindFirstChild(targetName)
+        local beast=getBeastCharacter()
+        local hammer=beast and beast:FindFirstChild("Hammer")
+        local remote=hammer and hammer:FindFirstChild("HammerEvent")
+        local char=target and target.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        local stats=target and target:FindFirstChild("TempPlayerStatsModule")
+        local ragdoll=stats and stats:FindFirstChild("Ragdoll")
+        if remote and root and ragdoll and ragdoll.Value then remote:FireServer("HammerTieUp",root,root.Position) else notify("Alvo/estado ragdoll/remote inválido.") end
+    end},
+    {type="toggle", title="Auto Rope Helper", description="Tenta prender jogadores em ragdoll próximos, usando o HammerEvent do jogo.", callback=function(v) FeatureState.AutoRope=v; setLoop("AutoRope",v,0.35,ropeNearestRagdolled) end},
+    {type="slider", title="Rope Max Distance", defaultValue=18,minValue=5,maxValue=60,callback=function(v) RopeMaxDistance=v end},
+    {type="invoke", title="Stop All Auto Actions", callback=function()
+        for _,name in ipairs({"AutoFatigue","AutoAbility","AutoUnrope","AutoRope","NeverFail","FlopHelper"}) do FeatureState[name]=false; if AutoLoops[name] then task.cancel(AutoLoops[name]); AutoLoops[name]=nil end end
+    end},
+})
+
+-- Atualiza o HUD a cada segundo quando estiver visível.
+task.spawn(function()
+    while overlay.Parent do
+        if statusLabel.Visible then pcall(updateStatusHUD) end
+        task.wait(1)
+    end
+end)
+
+-- Reaplica os destaques quando o mapa muda.
+local mapValue = ReplicatedStorage:FindFirstChild("CurrentMap")
+if mapValue and mapValue:IsA("ObjectValue") then
+    mapValue:GetPropertyChangedSignal("Value"):Connect(function()
+        task.wait(1)
+        clearMapHighlights()
+        refreshMapESP("PC",FeatureState.PCESP)
+        refreshMapESP("Tube",FeatureState.TubeESP)
+        refreshMapESP("Door",FeatureState.DoorESP)
+        refreshMapESP("Exit",FeatureState.ExitESP)
+    end)
+end
+
+print("[Xelahot] Port FTFX carregado; Kill Aura omitido.")
+
 
 loadPage(1)
 
@@ -945,6 +1892,7 @@ _G.XelahotUI = {
     close = closeMenu,
     toggle = toggleMenu,
     loadPage = loadPage,
+    addPage = addPage,
     getItem = function(name)
         if State.MenuItems[name] then
             return State.MenuItems[name]
