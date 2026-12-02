@@ -2193,11 +2193,16 @@ end)
 -- Navegacao por categorias: cada recurso e sua customizacao ficam agrupados.
 -- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
+    {type="label", title="GAME"},
+    {type="separator"},
     {type="page", title="Player ESP", targetPage=10},
     {type="page", title="ESP Customization", targetPage=11},
     {type="page", title="Gadgets / Timers", targetPage=6},
     {type="page", title="Camera Views", targetPage=3},
     {type="page", title="Movement", targetPage=4},
+    {type="separator"},
+    {type="label", title="ADVANCED"},
+    {type="separator"},
     {type="page", title="General Customization", targetPage=2},
     {type="page", title="Crosshair / Misc", targetPage=5},
     {type="page", title="Danger Settings", targetPage=7},
