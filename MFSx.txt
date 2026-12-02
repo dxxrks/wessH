@@ -1102,6 +1102,8 @@ local ESPConfig = {
     ShowLabels = false,
     BoxSurvivorOutline = Color3.fromRGB(90, 255, 120),
     BoxBeastOutline = Color3.fromRGB(255, 70, 70),
+    DoorFill = Color3.fromRGB(255, 190, 40),
+    DoorOutline = Color3.fromRGB(255, 255, 255),
 }
 local BoxHighlights = {}
 
@@ -1251,8 +1253,9 @@ local function refreshMapESP(kind, enabled)
     if not enabled then clearMapHighlights(kind) return end
     local colors = {
         PC = Color3.fromRGB(0, 160, 255), Tube = Color3.fromRGB(0, 220, 255),
-        Door = Color3.fromRGB(255, 190, 40), Exit = Color3.fromRGB(70, 255, 110),
+        Door = ESPConfig.DoorFill, Exit = Color3.fromRGB(70, 255, 110),
     }
+    local outlines = {Door = ESPConfig.DoorOutline}
     local currentObjects = findMapObjects(kind)
     local present = {}
     for _, object in ipairs(currentObjects) do present[object] = true end
@@ -1270,12 +1273,18 @@ local function refreshMapESP(kind, enabled)
             highlight.Name = "Xelahot" .. kind .. "Highlight"
             highlight.Adornee = object
             highlight.FillColor = colors[kind]
-            highlight.OutlineColor = Color3.new(1, 1, 1)
+            highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
             highlight.FillTransparency = 0.55
             highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             highlight:SetAttribute("XelahotKind", kind)
             highlight.Parent = Workspace
             MapHighlights[object] = highlight
+        else
+            local existing = MapHighlights[object]
+            if kind == "Door" and existing then
+                existing.FillColor = ESPConfig.DoorFill
+                existing.OutlineColor = ESPConfig.DoorOutline
+            end
         end
     end
 end
@@ -1358,30 +1367,41 @@ local function renderPlayerOverlays()
                     local isBeast = character:FindFirstChild("BeastPowers") ~= nil
                     local boxColor = isBeast and ESPConfig.BoxBeastOutline or ESPConfig.BoxSurvivorOutline
                     local ok, boxCFrame, boxSize = pcall(function() return character:GetBoundingBox() end)
-                    local projected = {}
-                    if ok and boxCFrame and boxSize then
+                    local minX, minY = math.huge, math.huge
+                    local maxX, maxY = -math.huge, -math.huge
+                    local foundPoint = false
+                    local camera = Workspace.CurrentCamera
+                    if ok and boxCFrame and boxSize and camera then
                         local half = boxSize * 0.5
-                        local corners = {
-                            Vector3.new(-half.X,-half.Y,-half.Z), Vector3.new(half.X,-half.Y,-half.Z),
-                            Vector3.new(half.X,half.Y,-half.Z), Vector3.new(-half.X,half.Y,-half.Z),
-                            Vector3.new(-half.X,-half.Y,half.Z), Vector3.new(half.X,-half.Y,half.Z),
-                            Vector3.new(half.X,half.Y,half.Z), Vector3.new(-half.X,half.Y,half.Z),
-                        }
-                        for i, offset in ipairs(corners) do
-                            projected[i] = project(boxCFrame:PointToWorldSpace(offset))
+                        for _, sx in ipairs({-1, 1}) do
+                            for _, sy in ipairs({-1, 1}) do
+                                for _, sz in ipairs({-1, 1}) do
+                                    local worldPoint = boxCFrame:PointToWorldSpace(Vector3.new(half.X*sx, half.Y*sy, half.Z*sz))
+                                    local point = camera:WorldToViewportPoint(worldPoint)
+                                    -- Não usa o boolean de visibilidade: ele pode ser false só porque
+                                    -- um canto ficou fora da tela. O Z é o que indica atrás da câmera.
+                                    if point.Z > 0 then
+                                        minX = math.min(minX, point.X); maxX = math.max(maxX, point.X)
+                                        minY = math.min(minY, point.Y); maxY = math.max(maxY, point.Y)
+                                        foundPoint = true
+                                    end
+                                end
+                            end
                         end
                     end
-                    local edges = {{1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5}}
-                    local allVisible = #projected == 8
-                    if allVisible then
-                        for _, edge in ipairs(edges) do
-                            if not projected[edge[1]] or not projected[edge[2]] then allVisible = false break end
-                        end
+                    local viewport = camera and camera.ViewportSize or Vector2.new(800, 600)
+                    if foundPoint then
+                        minX = math.clamp(minX, 0, viewport.X); maxX = math.clamp(maxX, 0, viewport.X)
+                        minY = math.clamp(minY, 0, viewport.Y); maxY = math.clamp(maxY, 0, viewport.Y)
                     end
-                    if allVisible then
-                        for i, edge in ipairs(edges) do
-                            setLine(record.box[i], projected[edge[1]], projected[edge[2]], boxColor, 2)
-                        end
+                    if foundPoint and maxX - minX > 2 and maxY - minY > 2 then
+                        local topLeft, topRight = Vector2.new(minX,minY), Vector2.new(maxX,minY)
+                        local bottomRight, bottomLeft = Vector2.new(maxX,maxY), Vector2.new(minX,maxY)
+                        setLine(record.box[1], topLeft, topRight, boxColor, 2)
+                        setLine(record.box[2], topRight, bottomRight, boxColor, 2)
+                        setLine(record.box[3], bottomRight, bottomLeft, boxColor, 2)
+                        setLine(record.box[4], bottomLeft, topLeft, boxColor, 2)
+                        for i=5, #record.box do record.box[i].Visible = false end
                     else
                         for _, line in ipairs(record.box) do line.Visible = false end
                     end
@@ -2659,6 +2679,10 @@ addPage(11, {
     {type="label", title="BOX ESP COLORS"},
     {type="colorpicker", title="Box Survivor Outline", defaultColor=ESPConfig.BoxSurvivorOutline, getColor=function() return ESPConfig.BoxSurvivorOutline end, callback=function(c) ESPConfig.BoxSurvivorOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and not plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
     {type="colorpicker", title="Box Beast Outline", defaultColor=ESPConfig.BoxBeastOutline, getColor=function() return ESPConfig.BoxBeastOutline end, callback=function(c) ESPConfig.BoxBeastOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
+    {type="separator"},
+    {type="label", title="DOOR ESP COLORS"},
+    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("XelahotKind")=="Door" then h.FillColor=c end end end},
+    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("XelahotKind")=="Door" then h.OutlineColor=c end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
