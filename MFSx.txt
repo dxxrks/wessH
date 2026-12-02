@@ -707,8 +707,11 @@ local function makePageItem(key, data)
 end
 
 local function clearScroll()
+    -- Remove todos os elementos visuais da página anterior, não apenas Frames.
+    -- Cabeçalhos de categoria são TextLabels e divisórias são Frames; deixar os
+    -- TextLabels vivos fazia-os acumular ao navegar entre páginas.
     for _, child in ipairs(scroll:GetChildren()) do
-        if child:IsA("Frame") then
+        if child:IsA("GuiObject") then
             child:Destroy()
         end
     end
