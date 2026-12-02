@@ -1295,6 +1295,7 @@ local function makeLine(name)
     line.Name = name
     line.AnchorPoint = Vector2.new(0.5, 0.5)
     line.BorderSizePixel = 0
+    line.ZIndex = 10000
     line.BackgroundColor3 = Color3.fromRGB(80, 255, 120)
     line.Visible = false
     line.Parent = overlay
@@ -1371,16 +1372,19 @@ local function renderPlayerOverlays()
                     local maxX, maxY = -math.huge, -math.huge
                     local foundPoint = false
                     local camera = Workspace.CurrentCamera
-                    if ok and boxCFrame and boxSize and camera then
+                    -- Só desenha quando o centro do personagem está à frente da câmera.
+                    -- Isso evita caixas gigantes/invertidas quando o jogador cruza a câmera.
+                    local cameraRoot = camera and camera.CFrame:PointToObjectSpace(root.Position)
+                    if ok and boxCFrame and boxSize and camera and cameraRoot and cameraRoot.Z < -0.05 then
                         local half = boxSize * 0.5
                         for _, sx in ipairs({-1, 1}) do
                             for _, sy in ipairs({-1, 1}) do
                                 for _, sz in ipairs({-1, 1}) do
                                     local worldPoint = boxCFrame:PointToWorldSpace(Vector3.new(half.X*sx, half.Y*sy, half.Z*sz))
-                                    local point = camera:WorldToViewportPoint(worldPoint)
-                                    -- Não usa o boolean de visibilidade: ele pode ser false só porque
-                                    -- um canto ficou fora da tela. O Z é o que indica atrás da câmera.
-                                    if point.Z > 0 then
+                                    local cameraPoint = camera.CFrame:PointToObjectSpace(worldPoint)
+                                    -- Canto atrás do plano da câmera não deve gerar coordenadas enormes.
+                                    if cameraPoint.Z < -0.05 then
+                                        local point = camera:WorldToViewportPoint(worldPoint)
                                         minX = math.min(minX, point.X); maxX = math.max(maxX, point.X)
                                         minY = math.min(minY, point.Y); maxY = math.max(maxY, point.Y)
                                         foundPoint = true
@@ -1394,14 +1398,18 @@ local function renderPlayerOverlays()
                         minX = math.clamp(minX, 0, viewport.X); maxX = math.clamp(maxX, 0, viewport.X)
                         minY = math.clamp(minY, 0, viewport.Y); maxY = math.clamp(maxY, 0, viewport.Y)
                     end
-                    if foundPoint and maxX - minX > 2 and maxY - minY > 2 then
+                    if foundPoint and maxX - minX > 3 and maxY - minY > 3 then
                         local topLeft, topRight = Vector2.new(minX,minY), Vector2.new(maxX,minY)
                         local bottomRight, bottomLeft = Vector2.new(maxX,maxY), Vector2.new(minX,maxY)
-                        setLine(record.box[1], topLeft, topRight, boxColor, 2)
-                        setLine(record.box[2], topRight, bottomRight, boxColor, 2)
-                        setLine(record.box[3], bottomRight, bottomLeft, boxColor, 2)
-                        setLine(record.box[4], bottomLeft, topLeft, boxColor, 2)
-                        for i=5, #record.box do record.box[i].Visible = false end
+                        -- Contorno escuro por baixo melhora a leitura em qualquer cenário.
+                        setLine(record.box[1], topLeft, topRight, Color3.new(0,0,0), 4)
+                        setLine(record.box[2], topRight, bottomRight, Color3.new(0,0,0), 4)
+                        setLine(record.box[3], bottomRight, bottomLeft, Color3.new(0,0,0), 4)
+                        setLine(record.box[4], bottomLeft, topLeft, Color3.new(0,0,0), 4)
+                        setLine(record.box[5], topLeft, topRight, boxColor, 2)
+                        setLine(record.box[6], topRight, bottomRight, boxColor, 2)
+                        setLine(record.box[7], bottomRight, bottomLeft, boxColor, 2)
+                        setLine(record.box[8], bottomLeft, topLeft, boxColor, 2)
                     else
                         for _, line in ipairs(record.box) do line.Visible = false end
                     end
@@ -2656,7 +2664,7 @@ addPage(10, {
     {type="separator"},
     {type="toggle", title="Player ESP", description="Ativa o destaque dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
     {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
-    {type="toggle", title="Box ESP", description="Contorno da silhueta do personagem (chams), visível através de paredes.", callback=function(v) FeatureState.BoxESP=v end},
+    {type="toggle", title="Box ESP", description="Caixa 2D contornando o personagem, visível através de paredes e portas.", callback=function(v) FeatureState.BoxESP=v end},
     {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
     {type="separator"},
     {type="label", title="ESP OBJECTS"},
