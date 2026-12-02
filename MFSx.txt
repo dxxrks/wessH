@@ -514,6 +514,47 @@ local function makeSlider(key, data)
     }
 end
 
+
+local function makeColorPicker(key, data)
+    local color = data.getColor and data.getColor() or data.defaultColor or Color3.new(1,1,1)
+    local item = itemBase("Color_" .. data.title, 38, false)
+    makeLabel(item, data.title, UDim2.new(1, -62, 0, 36), UDim2.fromOffset(10, 0))
+    local swatch = create("TextButton", {
+        Name = "ColorPreview", Size = UDim2.fromOffset(24,24), Position = UDim2.new(1,-36,0,7),
+        BackgroundColor3 = color, Text = "", BorderSizePixel = 0, AutoButtonColor = true, ZIndex = 58,
+    }, item)
+    create("UICorner", {CornerRadius=UDim.new(0,4)}, swatch)
+    create("UIStroke", {Color=Theme.text, Transparency=0.25, Thickness=1}, swatch)
+    local panel = create("Frame", {
+        Name="RGBPanel", Position=UDim2.fromOffset(8,40), Size=UDim2.new(1,-16,0,72),
+        BackgroundColor3=Color3.fromRGB(22,22,22), BackgroundTransparency=0.05, BorderSizePixel=0,
+        Visible=false, ZIndex=65,
+    }, item)
+    create("UICorner", {CornerRadius=UDim.new(0,5)}, panel)
+    local function rgb(v) return math.clamp(math.floor(v*255+0.5),0,255) end
+    local fields={}
+    local names={"R","G","B"}
+    local function apply()
+        local vals={}
+        for i,box in ipairs(fields) do vals[i]=math.clamp(tonumber(box.Text) or 0,0,255); box.Text=tostring(vals[i]) end
+        color=Color3.fromRGB(vals[1],vals[2],vals[3]); swatch.BackgroundColor3=color
+        if data.callback then data.callback(color) end
+    end
+    for i,name in ipairs(names) do
+        local x=8+(i-1)*92
+        local tag=create("TextLabel", {Size=UDim2.fromOffset(18,22),Position=UDim2.fromOffset(x,24),BackgroundTransparency=1,Text=name,TextColor3=Theme.text,Font=Theme.fontBold,TextSize=12,ZIndex=67},panel)
+        local box=create("TextBox", {Name=name,Size=UDim2.fromOffset(52,24),Position=UDim2.fromOffset(x+18,23),BackgroundColor3=Color3.fromRGB(42,42,42),BorderSizePixel=0,Text=tostring(rgb(({color.R,color.G,color.B})[i])),TextColor3=Theme.text,Font=Theme.fontLight,TextSize=12,ClearTextOnFocus=false,ZIndex=67},panel)
+        fields[i]=box
+        box.FocusLost:Connect(apply)
+    end
+    local hint=create("TextLabel", {Size=UDim2.new(1,-12,0,16),Position=UDim2.fromOffset(6,3),BackgroundTransparency=1,Text="RGB  •  valores de 0 a 255",TextColor3=Theme.text,TextTransparency=0.25,Font=Theme.fontLight,TextSize=10,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=67},panel)
+    swatch.Activated:Connect(function()
+        panel.Visible=not panel.Visible
+        item.Size=UDim2.new(1,0,0,panel.Visible and 118 or 38)
+    end)
+    State.MenuItems[key]={type="color",getValue=function() return color end,setValue=function(c) color=c; swatch.BackgroundColor3=c; fields[1].Text=tostring(rgb(c.R)); fields[2].Text=tostring(rgb(c.G)); fields[3].Text=tostring(rgb(c.B)); if data.callback then data.callback(c) end end}
+end
+
 local function makeTextfield(key, data)
     local value = State.Values[key]
     if value == nil then
@@ -666,6 +707,8 @@ local function loadPage(pageNumber)
             makeSlider(key, data)
         elseif data.type == "textfield" then
             makeTextfield(key, data)
+        elseif data.type == "colorpicker" then
+            makeColorPicker(key, data)
         elseif data.type == "invoke" then
             makeInvoke(key, data)
         elseif data.type == "page" then
@@ -893,7 +936,8 @@ local CrosshairSize, CrosshairGap, CrosshairThickness = 8, 5, 2
 local ESPConfig = {
     SurvivorFill = Color3.fromRGB(50, 255, 100),
     BeastFill = Color3.fromRGB(255, 65, 65),
-    Outline = Color3.fromRGB(255, 255, 255),
+    SurvivorOutline = Color3.fromRGB(255,255,255),
+    BeastOutline = Color3.fromRGB(255,255,255),
     SurvivorText = Color3.fromRGB(100, 255, 130),
     BeastText = Color3.fromRGB(255, 90, 90),
     FillTransparency = 0.55,
@@ -954,7 +998,7 @@ local function addPlayerESP(plr)
     highlight.Name = "XelahotPlayerHighlight"
     highlight.Adornee = character
     highlight.FillColor = isBeast and ESPConfig.BeastFill or ESPConfig.SurvivorFill
-    highlight.OutlineColor = ESPConfig.Outline
+    highlight.OutlineColor = isBeast and ESPConfig.BeastOutline or ESPConfig.SurvivorOutline
     highlight.FillTransparency = ESPConfig.FillTransparency
     highlight.OutlineTransparency = ESPConfig.OutlineTransparency
     highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -1319,8 +1363,12 @@ local TimerSettings = {
     Runner = false, Health = false, Headstart = false, Walkspeed = false,
     PCSeconds = false, ExitSeconds = false, DoorSeconds = false,
     ShowOpener = true, HealthSeconds = true, HealthName = false,
-    RunnerSeconds = true, SmoothGetup = true, GetupWindow = 0.30,
+    RunnerSeconds = false, SmoothGetup = true, GetupWindow = 0.30,
     UpdateRate = 0.03,
+}
+local ProgressStyle = {
+    computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
+    door={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(80,220,120),Background=Color3.fromRGB(25,25,25)},
 }
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
@@ -1367,17 +1415,17 @@ local function makeProgressBillboard(object, kind)
     gui.Adornee = adornee
     gui.AlwaysOnTop = true
     gui.LightInfluence = 0
-    gui.Size = UDim2.fromOffset(kind == "door" and 150 or 190, 52)
-    gui.StudsOffset = Vector3.new(0, kind == "computer" and 7 or 3, 0)
+    gui.Size = UDim2.fromOffset(kind == "door" and 118 or 132, 42)
+    gui.StudsOffset = Vector3.new(0, kind == "computer" and 5 or 2.5, 0)
     gui.Enabled = false
     gui.Parent = playerGui
     local name = Instance.new("TextLabel")
     name.Name = "Opener"
     name.BackgroundTransparency = 1
-    name.Size = UDim2.new(1,0,0,18)
+    name.Size = UDim2.new(1,0,0,14)
     name.Position = UDim2.fromOffset(0,0)
     name.Font = Enum.Font.GothamBold
-    name.TextSize = 12
+    name.TextSize = 10
     name.TextColor3 = Color3.fromRGB(255,255,0)
     name.TextStrokeTransparency = 0.4
     name.Text = ""
@@ -1385,26 +1433,26 @@ local function makeProgressBillboard(object, kind)
     local pct = Instance.new("TextLabel")
     pct.Name = "Percentage"
     pct.BackgroundTransparency = 1
-    pct.Size = UDim2.new(1,0,0,18)
-    pct.Position = UDim2.fromOffset(0,17)
+    pct.Size = UDim2.new(1,0,0,14)
+    pct.Position = UDim2.fromOffset(0,13)
     pct.Font = Enum.Font.GothamBold
-    pct.TextSize = 13
-    pct.TextColor3 = timerColor(kind)
+    pct.TextSize = 11
+    pct.TextColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Text) or timerColor(kind)
     pct.TextStrokeTransparency = 0.35
     pct.Text = "0.0%"
     pct.Parent = gui
     local back = Instance.new("Frame")
     back.Name = "Bar"
     back.BorderSizePixel = 0
-    back.BackgroundColor3 = Color3.fromRGB(32,32,32)
+    back.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Background) or Color3.fromRGB(32,32,32)
     back.BackgroundTransparency = 0.25
-    back.Size = UDim2.new(1,-18,0,8)
-    back.Position = UDim2.fromOffset(9,39)
+    back.Size = UDim2.new(1,-16,0,6)
+    back.Position = UDim2.fromOffset(8,32)
     back.Parent = gui
     local fill = Instance.new("Frame")
     fill.Name = "Fill"
     fill.BorderSizePixel = 0
-    fill.BackgroundColor3 = timerColor(kind)
+    fill.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Fill) or timerColor(kind)
     fill.Size = UDim2.new(0,0,1,0)
     fill.Parent = back
     ProgressBillboards[object] = gui
@@ -1478,6 +1526,10 @@ local function updateProgressBillboard(object, kind, data)
     local bar=gui:FindFirstChild("Bar")
     local fill=bar and bar:FindFirstChild("Fill")
     local opener=gui:FindFirstChild("Opener")
+    local style=ProgressStyle[kind]
+    if pct and style then pct.TextColor3=style.Text end
+    if bar and style then bar.BackgroundColor3=style.Background end
+    if fill and style then fill.BackgroundColor3=style.Fill end
     if pct then pct.Text=string.format("%.1f%%",progress*100)..(showSeconds and seconds and seconds>0 and string.format(" | %.2fs",seconds) or "") end
     if fill then fill.Size=UDim2.new(progress,0,1,0) end
     if opener then
@@ -1686,9 +1738,7 @@ local function updateRunnerTimer()
     local label=gui and gui:FindFirstChild("Label")
     if label then
         local text
-        if TimerSettings.RunnerSeconds then
-            if v>=1 then text="RUNNER FULL" elseif state=="active" then text=string.format("RUNNER %.3fs",v*3) else text=string.format("RUNNER %.3fs",(1-v)*22) end
-        else text=string.format("RUNNER %.1f%%",v*100) end
+        text=string.format("RUNNER %.1f%%",v*100)
         label.Text=text
     end
 end
@@ -1848,8 +1898,10 @@ addPage(5, {
 
 addPage(6, {
     {type="toggle", title="PC Progress", description="Barra, porcentagem, quantidade de hackers e tempo estimado nos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
+    {type="page", title="PC Progress Customization", targetPage=12},
     {type="toggle", title="Exit Progress", description="Progresso da abertura das saídas, porcentagem e tempo estimado.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
     {type="toggle", title="Door Progress", description="Progresso de abertura das portas, nome de quem está abrindo e estimativa.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
+    {type="page", title="Door Progress Customization", targetPage=13},
     {type="toggle", title="Getup Timer", description="Contagem regressiva de recuperação dos jogadores em ragdoll.", callback=function(v) setTimerOption("Getup",v) end},
     {type="toggle", title="Runner Timer", description="Mostra carga/tempo de recuperação da habilidade Runner do Beast.", callback=function(v) setTimerOption("Runner",v) end},
     {type="toggle", title="Health Timer", description="Mostra vida ou tempo restante dos jogadores e jogadores capturados.", callback=function(v) setTimerOption("Health",v) end},
@@ -1908,10 +1960,21 @@ addPage(9, {
     {type="toggle", title="Display Opener Name", description="Mostra quem está abrindo portas e saídas.", isOn=true, callback=function(v) TimerSettings.ShowOpener=v end},
     {type="toggle", title="Health Display Seconds", description="Mostra tempo estimado em vez de porcentagem.", isOn=true, callback=function(v) TimerSettings.HealthSeconds=v end},
     {type="toggle", title="Health Display Name", description="Mostra o nome acima do indicador de vida.", callback=function(v) TimerSettings.HealthName=v end},
-    {type="toggle", title="Runner Display Seconds", description="Mostra tempo estimado em vez da porcentagem da carga.", isOn=true, callback=function(v) TimerSettings.RunnerSeconds=v end},
     {type="toggle", title="Smooth Getup Timer", description="Interpola a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v end},
     {type="slider", title="Getup Hit Window", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v end},
     {type="slider", title="Getup Update Rate (ms)", defaultValue=30,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000 end},
+})
+
+addPage(12, {
+    {type="colorpicker", title="Text Color", defaultColor=ProgressStyle.computer.Text, getColor=function() return ProgressStyle.computer.Text end, callback=function(c) ProgressStyle.computer.Text=c end},
+    {type="colorpicker", title="Progress Fill", defaultColor=ProgressStyle.computer.Fill, getColor=function() return ProgressStyle.computer.Fill end, callback=function(c) ProgressStyle.computer.Fill=c end},
+    {type="colorpicker", title="Background", defaultColor=ProgressStyle.computer.Background, getColor=function() return ProgressStyle.computer.Background end, callback=function(c) ProgressStyle.computer.Background=c end},
+})
+
+addPage(13, {
+    {type="colorpicker", title="Text Color", defaultColor=ProgressStyle.door.Text, getColor=function() return ProgressStyle.door.Text end, callback=function(c) ProgressStyle.door.Text=c end},
+    {type="colorpicker", title="Progress Fill", defaultColor=ProgressStyle.door.Fill, getColor=function() return ProgressStyle.door.Fill end, callback=function(c) ProgressStyle.door.Fill=c end},
+    {type="colorpicker", title="Background", defaultColor=ProgressStyle.door.Background, getColor=function() return ProgressStyle.door.Background end, callback=function(c) ProgressStyle.door.Background=c end},
 })
 
 addPage(10, {
@@ -1930,12 +1993,10 @@ addPage(11, {
     {type="toggle", title="Show Player Labels", description="Exibe ou oculta os nomes acima dos jogadores.", isOn=true, callback=function(v) ESPConfig.ShowLabels=v; refreshPlayerESP() end},
     {type="slider", title="Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.FillTransparency=v/100; refreshPlayerESP() end},
     {type="slider", title="Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.OutlineTransparency=v/100; refreshPlayerESP() end},
-    {type="slider", title="Survivor Fill - Red", defaultValue=50,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(v,ESPConfig.SurvivorFill.G*255,ESPConfig.SurvivorFill.B*255); refreshPlayerESP() end},
-    {type="slider", title="Survivor Fill - Green", defaultValue=255,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(ESPConfig.SurvivorFill.R*255,v,ESPConfig.SurvivorFill.B*255); refreshPlayerESP() end},
-    {type="slider", title="Survivor Fill - Blue", defaultValue=100,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(ESPConfig.SurvivorFill.R*255,ESPConfig.SurvivorFill.G*255,v); refreshPlayerESP() end},
-    {type="slider", title="Beast Fill - Red", defaultValue=255,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(v,ESPConfig.BeastFill.G*255,ESPConfig.BeastFill.B*255); refreshPlayerESP() end},
-    {type="slider", title="Beast Fill - Green", defaultValue=65,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(ESPConfig.BeastFill.R*255,v,ESPConfig.BeastFill.B*255); refreshPlayerESP() end},
-    {type="slider", title="Beast Fill - Blue", defaultValue=65,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(ESPConfig.BeastFill.R*255,ESPConfig.BeastFill.G*255,v); refreshPlayerESP() end},
+    {type="colorpicker", title="Survivor Fill", defaultColor=ESPConfig.SurvivorFill, getColor=function() return ESPConfig.SurvivorFill end, callback=function(c) ESPConfig.SurvivorFill=c; refreshPlayerESP() end},
+    {type="colorpicker", title="Survivor Outline", defaultColor=ESPConfig.SurvivorOutline, getColor=function() return ESPConfig.SurvivorOutline end, callback=function(c) ESPConfig.SurvivorOutline=c; refreshPlayerESP() end},
+    {type="colorpicker", title="Beast Fill", defaultColor=ESPConfig.BeastFill, getColor=function() return ESPConfig.BeastFill end, callback=function(c) ESPConfig.BeastFill=c; refreshPlayerESP() end},
+    {type="colorpicker", title="Beast Outline", defaultColor=ESPConfig.BeastOutline, getColor=function() return ESPConfig.BeastOutline end, callback=function(c) ESPConfig.BeastOutline=c; refreshPlayerESP() end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
