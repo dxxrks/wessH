@@ -985,7 +985,9 @@ local ESPConfig = {
     FillTransparency = 0.55,
     OutlineTransparency = 0.05,
     ShowLabels = false,
+    BoxOutline = Color3.fromRGB(90, 255, 120),
 }
+local BoxHighlights = {}
 
 local overlay = Instance.new("ScreenGui")
 overlay.Name = "XelahotFeatureOverlay"
@@ -1089,7 +1091,23 @@ local function findMapObjects(kind)
         for _, pattern in ipairs(patterns[kind] or {}) do
             if string.find(lower, pattern, 1, true) then matches = true break end
         end
-        if matches and (object:IsA("Model") or object:IsA("BasePart")) then
+        if kind == "Door" then
+            -- Door ESP deve marcar somente a folha da porta, nunca o Model inteiro,
+            -- batentes, fechaduras, maçanetas, dobradiças ou molduras.
+            local accessory = string.find(lower, "frame", 1, true)
+                or string.find(lower, "jamb", 1, true)
+                or string.find(lower, "hinge", 1, true)
+                or string.find(lower, "handle", 1, true)
+                or string.find(lower, "lock", 1, true)
+                or string.find(lower, "knob", 1, true)
+                or string.find(lower, "trim", 1, true)
+            local doorLeafName = lower == "door" or lower == "doorpart"
+                or lower == "door_leaf" or lower == "doorleaf"
+                or lower == "door panel" or lower == "doorpanel"
+            if object:IsA("BasePart") and not accessory and (matches or doorLeafName) then
+                table.insert(found, object)
+            end
+        elseif matches and (object:IsA("Model") or object:IsA("BasePart")) then
             table.insert(found, object)
         end
     end
@@ -1188,7 +1206,10 @@ local function renderPlayerOverlays()
             local record = getDrawing(plr)
             local character = getCharacter(plr)
             local root = character and getRoot(plr)
-            if not character or not root then hideRecord(record) else
+            if not character or not root then
+                hideRecord(record)
+                if BoxHighlights[plr] then BoxHighlights[plr]:Destroy(); BoxHighlights[plr]=nil end
+            else
                 local root2d = project(root.Position)
                 if FeatureState.Tracers and root2d then
                     local camera = Workspace.CurrentCamera
@@ -1197,20 +1218,27 @@ local function renderPlayerOverlays()
                 else record.tracer.Visible = false end
 
                 if FeatureState.BoxESP then
-                    local cf, size = character:GetBoundingBox()
-                    local points = {}
-                    for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
-                        local p = project((cf * CFrame.new(size.X*x/2, size.Y*y/2, size.Z*z/2)).Position)
-                        if p then table.insert(points, p) end
-                    end end end
-                    if #points >= 4 then
-                        local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-                        for _, p in ipairs(points) do minX, minY = math.min(minX,p.X), math.min(minY,p.Y); maxX, maxY = math.max(maxX,p.X), math.max(maxY,p.Y) end
-                        local a,b,c,d = Vector2.new(minX,minY), Vector2.new(maxX,minY), Vector2.new(maxX,maxY), Vector2.new(minX,maxY)
-                        setLine(record.box[1],a,b); setLine(record.box[2],b,c); setLine(record.box[3],c,d); setLine(record.box[4],d,a)
-                        for i=5,8 do record.box[i].Visible = false end
-                    else for _, line in ipairs(record.box) do line.Visible = false end end
-                else for _, line in ipairs(record.box) do line.Visible = false end end
+                    -- Silhueta real do personagem (chams), em vez de retângulo 2D.
+                    local boxHighlight = BoxHighlights[plr]
+                    if not boxHighlight or boxHighlight.Adornee ~= character or not boxHighlight.Parent then
+                        if boxHighlight then boxHighlight:Destroy() end
+                        boxHighlight = Instance.new("Highlight")
+                        boxHighlight.Name = "XelahotBoxSilhouette"
+                        boxHighlight.Adornee = character
+                        boxHighlight.FillTransparency = 1
+                        boxHighlight.OutlineTransparency = 0
+                        boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        boxHighlight.Parent = Workspace
+                        BoxHighlights[plr] = boxHighlight
+                    end
+                    boxHighlight.OutlineColor = ESPConfig.BoxOutline
+                    boxHighlight.Enabled = true
+                    for _, line in ipairs(record.box) do line.Visible = false end
+                else
+                    local boxHighlight = BoxHighlights[plr]
+                    if boxHighlight then boxHighlight:Destroy(); BoxHighlights[plr] = nil end
+                    for _, line in ipairs(record.box) do line.Visible = false end
+                end
 
                 if FeatureState.SkeletonESP then
                     local used = 0
@@ -2151,7 +2179,16 @@ end)
 
 -- Cleanup e atualizações contínuas.
 RunService.RenderStepped:Connect(function()
-    if FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP then renderPlayerOverlays() end
+    if FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP then
+        renderPlayerOverlays()
+    else
+        -- Continua limpando os desenhos no mesmo frame em que o último ESP é desligado.
+        for _, record in pairs(ESPDrawings) do hideRecord(record) end
+        for plr, highlight in pairs(BoxHighlights) do
+            if highlight then highlight:Destroy() end
+            BoxHighlights[plr] = nil
+        end
+    end
     if FeatureState.Crosshair then crosshairGui.Visible = true else crosshairGui.Visible = false end
     if FeatureState.PlayerESP then
         for plr, record in pairs(PlayerHighlights) do
@@ -2180,6 +2217,7 @@ Players.PlayerRemoving:Connect(function(plr)
     LastRunnerValues[plr.UserId]=nil
     RunnerStates[plr.UserId]=nil
     removePlayerESP(plr)
+    if BoxHighlights[plr] then BoxHighlights[plr]:Destroy(); BoxHighlights[plr]=nil end
     local record = ESPDrawings[plr]
     if record then
         hideRecord(record)
@@ -2434,7 +2472,7 @@ addPage(10, {
     {type="separator"},
     {type="toggle", title="Player ESP", description="Ativa o destaque dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
     {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
-    {type="toggle", title="Box ESP", description="Caixa 2D ao redor dos personagens.", callback=function(v) FeatureState.BoxESP=v end},
+    {type="toggle", title="Box ESP", description="Contorno da silhueta do personagem (chams), visível através de paredes.", callback=function(v) FeatureState.BoxESP=v end},
     {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
     {type="separator"},
     {type="label", title="ESP OBJECTS"},
@@ -2453,6 +2491,7 @@ addPage(11, {
     {type="colorpicker", title="Survivor Outline", defaultColor=ESPConfig.SurvivorOutline, getColor=function() return ESPConfig.SurvivorOutline end, callback=function(c) ESPConfig.SurvivorOutline=c; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Fill", defaultColor=ESPConfig.BeastFill, getColor=function() return ESPConfig.BeastFill end, callback=function(c) ESPConfig.BeastFill=c; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Outline", defaultColor=ESPConfig.BeastOutline, getColor=function() return ESPConfig.BeastOutline end, callback=function(c) ESPConfig.BeastOutline=c; refreshPlayerESP() end},
+    {type="colorpicker", title="Box ESP Outline", defaultColor=ESPConfig.BoxOutline, getColor=function() return ESPConfig.BoxOutline end, callback=function(c) ESPConfig.BoxOutline=c; for _, h in pairs(BoxHighlights) do if h and h.Parent then h.OutlineColor=c end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
