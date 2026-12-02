@@ -1374,14 +1374,18 @@ local function renderPlayerOverlays()
                         boxHighlight = Instance.new("Highlight")
                         boxHighlight.Name = "WessHBoxPlayerOutline"
                         boxHighlight.Adornee = character
-                        boxHighlight.FillTransparency = 1
+                        -- Chams: preenchimento translúcido para destacar o corpo
+                        -- mesmo quando uma porta/parede estiver na frente.
+                        boxHighlight.FillColor = boxColor
+                        boxHighlight.FillTransparency = 0.78
                         boxHighlight.OutlineTransparency = 0
                         boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                         boxHighlight.Parent = Workspace
                         BoxHighlights[plr] = boxHighlight
                     end
                     boxHighlight.OutlineColor = boxColor
-                    boxHighlight.FillTransparency = 1
+                    boxHighlight.FillColor = boxColor
+                    boxHighlight.FillTransparency = 0.78
                     boxHighlight.OutlineTransparency = 0
                     boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 else
