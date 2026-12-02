@@ -517,6 +517,7 @@ end
 
 local function makeColorPicker(key, data)
     local color = data.getColor and data.getColor() or data.defaultColor or Color3.new(1,1,1)
+    local h, sat, val = color:ToHSV()
     local item = itemBase("Color_" .. data.title, 38, false)
     makeLabel(item, data.title, UDim2.new(1, -62, 0, 36), UDim2.fromOffset(10, 0))
     local swatch = create("TextButton", {
@@ -526,33 +527,57 @@ local function makeColorPicker(key, data)
     create("UICorner", {CornerRadius=UDim.new(0,4)}, swatch)
     create("UIStroke", {Color=Theme.text, Transparency=0.25, Thickness=1}, swatch)
     local panel = create("Frame", {
-        Name="RGBPanel", Position=UDim2.fromOffset(8,40), Size=UDim2.new(1,-16,0,72),
-        BackgroundColor3=Color3.fromRGB(22,22,22), BackgroundTransparency=0.05, BorderSizePixel=0,
+        Name="ColorPickerPanel", Position=UDim2.fromOffset(8,40), Size=UDim2.new(1,-16,0,142),
+        BackgroundColor3=Color3.fromRGB(22,22,22), BackgroundTransparency=0.03, BorderSizePixel=0,
         Visible=false, ZIndex=65,
     }, item)
     create("UICorner", {CornerRadius=UDim.new(0,5)}, panel)
-    local function rgb(v) return math.clamp(math.floor(v*255+0.5),0,255) end
-    local fields={}
-    local names={"R","G","B"}
+    local sv = create("TextButton", {Name="SaturationValue",Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-44,0,100),BackgroundColor3=Color3.fromHSV(h,1,1),Text="",BorderSizePixel=0,AutoButtonColor=false,ZIndex=66},panel)
+    create("UICorner",{CornerRadius=UDim.new(0,3)},sv)
+    local white = create("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=67},sv)
+    local whiteGrad=create("UIGradient",{Color=ColorSequence.new(Color3.new(1,1,1),Color3.new(1,1,1)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(1,1)})},white)
+    local black = create("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(0,0,0),BorderSizePixel=0,ZIndex=68},sv)
+    create("UIGradient",{Rotation=90,Color=ColorSequence.new(Color3.new(0,0,0),Color3.new(0,0,0)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})},black)
+    local marker=create("Frame",{Name="PickerMarker",Size=UDim2.fromOffset(8,8),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(sat,0,1-val,0),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=70},sv)
+    create("UICorner",{CornerRadius=UDim.new(1,0)},marker)
+    create("UIStroke",{Color=Color3.new(0,0,0),Thickness=1},marker)
+    local hueBar=create("TextButton",{Name="Hue",Position=UDim2.new(1,-28,0,8),Size=UDim2.fromOffset(18,100),BackgroundColor3=Color3.new(1,1,1),Text="",BorderSizePixel=0,AutoButtonColor=false,ZIndex=66},panel)
+    create("UICorner",{CornerRadius=UDim.new(0,3)},hueBar)
+    create("UIGradient",{Rotation=90,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(255,0,0)),ColorSequenceKeypoint.new(0.17,Color3.fromRGB(255,255,0)),ColorSequenceKeypoint.new(0.33,Color3.fromRGB(0,255,0)),ColorSequenceKeypoint.new(0.5,Color3.fromRGB(0,255,255)),ColorSequenceKeypoint.new(0.67,Color3.fromRGB(0,0,255)),ColorSequenceKeypoint.new(0.83,Color3.fromRGB(255,0,255)),ColorSequenceKeypoint.new(1,Color3.fromRGB(255,0,0))})},hueBar)
+    local hueMark=create("Frame",{Name="HueMarker",Size=UDim2.new(1,0,0,3),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,h,0),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=70},hueBar)
+    local preview=create("Frame",{Name="SelectedColor",Position=UDim2.fromOffset(8,114),Size=UDim2.new(1,-16,0,20),BackgroundColor3=color,BorderSizePixel=0,ZIndex=66},panel)
+    create("UICorner",{CornerRadius=UDim.new(0,3)},preview)
     local function apply()
-        local vals={}
-        for i,box in ipairs(fields) do vals[i]=math.clamp(tonumber(box.Text) or 0,0,255); box.Text=tostring(vals[i]) end
-        color=Color3.fromRGB(vals[1],vals[2],vals[3]); swatch.BackgroundColor3=color
+        color=Color3.fromHSV(h,sat,val)
+        swatch.BackgroundColor3=color; preview.BackgroundColor3=color
+        sv.BackgroundColor3=Color3.fromHSV(h,1,1)
+        marker.Position=UDim2.new(sat,0,1-val,0); hueMark.Position=UDim2.new(0.5,0,h,0)
         if data.callback then data.callback(color) end
     end
-    for i,name in ipairs(names) do
-        local x=8+(i-1)*92
-        local tag=create("TextLabel", {Size=UDim2.fromOffset(18,22),Position=UDim2.fromOffset(x,24),BackgroundTransparency=1,Text=name,TextColor3=Theme.text,Font=Theme.fontBold,TextSize=12,ZIndex=67},panel)
-        local box=create("TextBox", {Name=name,Size=UDim2.fromOffset(52,24),Position=UDim2.fromOffset(x+18,23),BackgroundColor3=Color3.fromRGB(42,42,42),BorderSizePixel=0,Text=tostring(rgb(({color.R,color.G,color.B})[i])),TextColor3=Theme.text,Font=Theme.fontLight,TextSize=12,ClearTextOnFocus=false,ZIndex=67},panel)
-        fields[i]=box
-        box.FocusLost:Connect(apply)
+    local draggingSV,draggingHue=false,false
+    local function updateSV(input)
+        local x=math.clamp((input.Position.X-sv.AbsolutePosition.X)/math.max(1,sv.AbsoluteSize.X),0,1)
+        local y=math.clamp((input.Position.Y-sv.AbsolutePosition.Y)/math.max(1,sv.AbsoluteSize.Y),0,1)
+        sat=x; val=1-y; apply()
     end
-    local hint=create("TextLabel", {Size=UDim2.new(1,-12,0,16),Position=UDim2.fromOffset(6,3),BackgroundTransparency=1,Text="RGB  •  valores de 0 a 255",TextColor3=Theme.text,TextTransparency=0.25,Font=Theme.fontLight,TextSize=10,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=67},panel)
+    local function updateHue(input)
+        h=math.clamp((input.Position.Y-hueBar.AbsolutePosition.Y)/math.max(1,hueBar.AbsoluteSize.Y),0,1); apply()
+    end
+    sv.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingSV=true; updateSV(input) end end)
+    hueBar.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingHue=true; updateHue(input) end end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch then
+            if draggingSV then updateSV(input) elseif draggingHue then updateHue(input) end
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingSV=false; draggingHue=false end
+    end)
     swatch.Activated:Connect(function()
         panel.Visible=not panel.Visible
-        item.Size=UDim2.new(1,0,0,panel.Visible and 118 or 38)
+        item.Size=UDim2.new(1,0,0,panel.Visible and 190 or 38)
     end)
-    State.MenuItems[key]={type="color",getValue=function() return color end,setValue=function(c) color=c; swatch.BackgroundColor3=c; fields[1].Text=tostring(rgb(c.R)); fields[2].Text=tostring(rgb(c.G)); fields[3].Text=tostring(rgb(c.B)); if data.callback then data.callback(c) end end}
+    State.MenuItems[key]={type="color",getValue=function() return color end,setValue=function(c) color=c; h,sat,val=c:ToHSV(); apply() end}
 end
 
 local function makeTextfield(key, data)
@@ -1415,14 +1440,14 @@ local function makeProgressBillboard(object, kind)
     gui.Adornee = adornee
     gui.AlwaysOnTop = true
     gui.LightInfluence = 0
-    gui.Size = UDim2.fromOffset(kind == "door" and 118 or 132, 42)
-    gui.StudsOffset = Vector3.new(0, kind == "computer" and 5 or 2.5, 0)
+    gui.Size = UDim2.fromOffset(104, 24)
+    gui.StudsOffset = Vector3.new(0, 0, 0)
     gui.Enabled = false
     gui.Parent = playerGui
     local name = Instance.new("TextLabel")
     name.Name = "Opener"
     name.BackgroundTransparency = 1
-    name.Size = UDim2.new(1,0,0,14)
+    name.Size = UDim2.new(1,0,0,0)
     name.Position = UDim2.fromOffset(0,0)
     name.Font = Enum.Font.GothamBold
     name.TextSize = 10
@@ -1433,10 +1458,11 @@ local function makeProgressBillboard(object, kind)
     local pct = Instance.new("TextLabel")
     pct.Name = "Percentage"
     pct.BackgroundTransparency = 1
-    pct.Size = UDim2.new(1,0,0,14)
-    pct.Position = UDim2.fromOffset(0,13)
+    pct.Size = UDim2.new(1,0,1,0)
+    pct.Position = UDim2.fromOffset(0,0)
     pct.Font = Enum.Font.GothamBold
-    pct.TextSize = 11
+    pct.TextSize = 10
+    pct.ZIndex = 3
     pct.TextColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Text) or timerColor(kind)
     pct.TextStrokeTransparency = 0.35
     pct.Text = "0.0%"
@@ -1444,14 +1470,16 @@ local function makeProgressBillboard(object, kind)
     local back = Instance.new("Frame")
     back.Name = "Bar"
     back.BorderSizePixel = 0
+    back.ZIndex = 1
     back.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Background) or Color3.fromRGB(32,32,32)
-    back.BackgroundTransparency = 0.25
-    back.Size = UDim2.new(1,-16,0,6)
-    back.Position = UDim2.fromOffset(8,32)
+    back.BackgroundTransparency = 0.15
+    back.Size = UDim2.fromOffset(92,14)
+    back.Position = UDim2.new(0.5,-46,0.5,-7)
     back.Parent = gui
     local fill = Instance.new("Frame")
     fill.Name = "Fill"
     fill.BorderSizePixel = 0
+    fill.ZIndex = 2
     fill.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Fill) or timerColor(kind)
     fill.Size = UDim2.new(0,0,1,0)
     fill.Parent = back
@@ -1533,7 +1561,7 @@ local function updateProgressBillboard(object, kind, data)
     if pct then pct.Text=string.format("%.1f%%",progress*100)..(showSeconds and seconds and seconds>0 and string.format(" | %.2fs",seconds) or "") end
     if fill then fill.Size=UDim2.new(progress,0,1,0) end
     if opener then
-        opener.Visible=kind~="computer" and TimerSettings.ShowOpener and data.playerName~=""
+        opener.Visible=false
         opener.Text=data.playerName or ""
     end
 end
