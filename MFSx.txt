@@ -6,6 +6,7 @@
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 if not player then
@@ -738,6 +739,12 @@ local function loadPage(pageNumber)
             makeInvoke(key, data)
         elseif data.type == "page" then
             makePageItem(key, data)
+        elseif data.type == "separator" then
+            local line = create("Frame", {Name="CategorySeparator", Size=UDim2.new(1,-20,0,1), Position=UDim2.fromOffset(10,0), BackgroundColor3=Theme.border, BackgroundTransparency=0.15, BorderSizePixel=0, ZIndex=54}, scroll)
+            line.LayoutOrder = index
+        elseif data.type == "label" then
+            local section = create("TextLabel", {Name="CategoryLabel", Size=UDim2.new(1,-20,0,24), BackgroundTransparency=1, Text=data.title or "", TextColor3=Theme.text, Font=Theme.fontBold, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, ZIndex=54}, scroll)
+            section.LayoutOrder = index
         else
             warn("[XelahotUI] Tipo de componente desconhecido: " .. tostring(data.type))
         end
@@ -1401,6 +1408,8 @@ local ProgressAttachments = {}
 local HealthBillboards = {}
 local GetupBillboards = {}
 local RunnerBillboards = {}
+local RunnerScreenGui, RunnerScreenFrame, RunnerScreenFill, RunnerScreenText
+local GetupScreenGui, GetupScreenRows = nil, {}
 local WalkspeedBillboards = {}
 local WalkspeedLastPosition = {}
 local HeadstartGui, HeadstartConnection
@@ -1950,71 +1959,51 @@ local function updateHealthTimers()
         else removeBillboard(HealthBillboards,plr) end
     end
 end
+local function ensureGetupScreen()
+    if GetupScreenGui and GetupScreenGui.Parent then return end
+    GetupScreenGui=Instance.new("ScreenGui")
+    GetupScreenGui.Name="XelahotGetupScreen"
+    GetupScreenGui.ResetOnSpawn=false; GetupScreenGui.IgnoreGuiInset=true; GetupScreenGui.DisplayOrder=1200; GetupScreenGui.Parent=playerGui
+end
+local function updateGetupScreenRows()
+    local ordered={}
+    for plr,row in pairs(GetupScreenRows) do if row and row.Parent then table.insert(ordered,{player=plr,row=row}) end end
+    if #ordered==0 then
+        if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
+        return
+    end
+    ensureGetupScreen()
+    table.sort(ordered,function(a,b) return a.player.Name<b.player.Name end)
+    for i,item in ipairs(ordered) do item.row.Position=UDim2.new(1,-12,1,-(18+(i*30))) end
+end
 local function updateGetupTimers()
-    for _, plr in ipairs(Players:GetPlayers()) do
-        local stats = plr:FindFirstChild("TempPlayerStatsModule")
-        local ragdoll = stats and stats:FindFirstChild("Ragdoll")
-        local actionProgress = stats and stats:FindFirstChild("ActionProgress")
-        local character = plr.Character
-        local head = character and character:FindFirstChild("Head")
-
-        if TimerSettings.Getup and ragdoll and ragdoll.Value and actionProgress and head then
-            local gui = GetupBillboards[plr]
-            if gui and gui.Adornee ~= head then
-                removeBillboard(GetupBillboards, plr)
-                gui = nil
-                GetupConnections[plr] = nil
+    for _,plr in ipairs(Players:GetPlayers()) do
+        local stats=plr:FindFirstChild("TempPlayerStatsModule")
+        local ragdoll=stats and stats:FindFirstChild("Ragdoll")
+        local actionProgress=stats and stats:FindFirstChild("ActionProgress")
+        if TimerSettings.Getup and ragdoll and ragdoll.Value and actionProgress then
+            ensureGetupScreen()
+            local row=GetupScreenRows[plr]
+            if not row or not row.Parent then
+                row=Instance.new("TextLabel"); row.Name="Getup_"..plr.UserId; row.AnchorPoint=Vector2.new(1,1); row.Size=UDim2.fromOffset(190,26); row.BackgroundColor3=Color3.fromRGB(18,18,18); row.BackgroundTransparency=0.18; row.BorderSizePixel=0; row.Font=Enum.Font.GothamBold; row.TextSize=13; row.TextColor3=Color3.new(1,1,1); row.TextStrokeTransparency=0.7; row.Parent=GetupScreenGui
+                local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,5); corner.Parent=row
+                GetupScreenRows[plr]=row; updateGetupScreenRows()
             end
-            if not gui or not gui.Parent then
-                gui = makePlayerTimerBillboard(plr, "XelahotGetupTimer", 3, 24)
-                GetupBillboards[plr] = gui
-            end
-
-            local label = gui and gui:FindFirstChild("Label")
-            if label then
-                local currentTime = tick()
-                local realValue = tonumber(actionProgress.Value) or 0
-                local track = GetupConnections[plr]
-                if type(track) ~= "table" then
-                    track = {
-                        lastRealValue = realValue,
-                        lastRealTime = currentTime,
-                        lastUpdateTime = 0,
-                    }
-                    GetupConnections[plr] = track
-                end
-
-                -- Mesmas variaveis do FTFX: lastRealValue, lastRealTime,
-                -- lastUpdateTime, displayValue, secondsLeft e duracao c=28.
-                if currentTime - (track.lastUpdateTime or 0) >= GetupTimerSettings.UpdateRate then
-                    track.lastUpdateTime = currentTime
-                    if realValue ~= track.lastRealValue then
-                        track.lastRealValue = realValue
-                        track.lastRealTime = currentTime
-                    end
-
-                    local displayValue = realValue
-                    if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then
-                        local elapsed = currentTime - track.lastRealTime
-                        displayValue = math.min(1, realValue + (elapsed / c))
-                    end
-
-                    local secondsLeft = (1 - displayValue) * c
-                    if secondsLeft < 0 then
-                        removeBillboard(GetupBillboards, plr)
-                        GetupConnections[plr] = nil
-                    elseif GetupTimerSettings.Enabled or TimerSettings.Getup then
-                        label.Text = string.format("%.3f", secondsLeft)
-                        label.TextColor3 = secondsLeft <= GetupTimerSettings.WhenToHit
-                            and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor
-                    else
-                        label.Text = ""
-                    end
-                end
+            local now=tick(); local realValue=math.clamp(tonumber(actionProgress.Value) or 0,0,1)
+            local track=GetupConnections[plr]
+            if type(track)~="table" then track={lastRealValue=realValue,lastRealTime=now,lastUpdateTime=0}; GetupConnections[plr]=track end
+            if now-(track.lastUpdateTime or 0)>=GetupTimerSettings.UpdateRate then
+                track.lastUpdateTime=now
+                if realValue~=track.lastRealValue then track.lastRealValue=realValue; track.lastRealTime=now end
+                local displayValue=realValue
+                if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then displayValue=math.min(1,realValue+((now-track.lastRealTime)/c)) end
+                local secondsLeft=(1-displayValue)*c
+                if secondsLeft<0 then row:Destroy(); GetupScreenRows[plr]=nil; GetupConnections[plr]=nil; updateGetupScreenRows()
+                else row.Text=string.format("%s  |  GETUP %.3fs",plr.DisplayName,secondsLeft); row.TextColor3=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor end
             end
         else
-            removeBillboard(GetupBillboards, plr)
-            GetupConnections[plr] = nil
+            local row=GetupScreenRows[plr]; if row then row:Destroy(); GetupScreenRows[plr]=nil end
+            GetupConnections[plr]=nil; updateGetupScreenRows()
         end
     end
 end
@@ -2053,38 +2042,31 @@ local function updateWalkspeedDetector()
     end
 end
 
+local function ensureRunnerScreen()
+    if RunnerScreenGui and RunnerScreenGui.Parent then return end
+    RunnerScreenGui=Instance.new("ScreenGui"); RunnerScreenGui.Name="XelahotRunnerScreen"; RunnerScreenGui.ResetOnSpawn=false; RunnerScreenGui.IgnoreGuiInset=true; RunnerScreenGui.DisplayOrder=1200; RunnerScreenGui.Parent=playerGui
+    RunnerScreenFrame=Instance.new("Frame"); RunnerScreenFrame.Name="RunnerPanel"; RunnerScreenFrame.AnchorPoint=Vector2.new(0.5,0.5); RunnerScreenFrame.Position=UDim2.fromScale(0.5,0.88); RunnerScreenFrame.Size=UDim2.fromOffset(250,42); RunnerScreenFrame.BackgroundColor3=Color3.fromRGB(18,18,18); RunnerScreenFrame.BackgroundTransparency=0.15; RunnerScreenFrame.BorderSizePixel=0; RunnerScreenFrame.Parent=RunnerScreenGui
+    local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,7); corner.Parent=RunnerScreenFrame
+    RunnerScreenText=Instance.new("TextLabel"); RunnerScreenText.BackgroundTransparency=1; RunnerScreenText.Position=UDim2.fromOffset(8,2); RunnerScreenText.Size=UDim2.new(1,-16,0,19); RunnerScreenText.Font=Enum.Font.GothamBold; RunnerScreenText.TextSize=13; RunnerScreenText.TextColor3=Color3.new(1,1,1); RunnerScreenText.Text="RUNNER 0%"; RunnerScreenText.Parent=RunnerScreenFrame
+    local track=Instance.new("Frame"); track.Position=UDim2.fromOffset(8,25); track.Size=UDim2.new(1,-16,0,9); track.BackgroundColor3=Color3.fromRGB(55,55,55); track.BorderSizePixel=0; track.Parent=RunnerScreenFrame
+    local tc=Instance.new("UICorner"); tc.CornerRadius=UDim.new(1,0); tc.Parent=track
+    RunnerScreenFill=Instance.new("Frame"); RunnerScreenFill.Size=UDim2.new(0,0,1,0); RunnerScreenFill.BackgroundColor3=Color3.fromRGB(70,190,255); RunnerScreenFill.BorderSizePixel=0; RunnerScreenFill.Parent=track
+    local fc=Instance.new("UICorner"); fc.CornerRadius=UDim.new(1,0); fc.Parent=RunnerScreenFill
+end
 local function updateRunnerTimer()
     local beast
-    for _,plr in ipairs(Players:GetPlayers()) do
-        local char=plr.Character
-        local powers=char and char:FindFirstChild("BeastPowers")
-        if powers then beast=plr; break end
-    end
-    for plr,gui in pairs(RunnerBillboards) do if plr~=beast then removeBillboard(RunnerBillboards,plr) end end
-    if not TimerSettings.Runner or not beast then
-        if beast then removeBillboard(RunnerBillboards,beast) end
-        return
-    end
-    local char=beast.Character
-    local powers=char and char:FindFirstChild("BeastPowers")
+    for _,plr in ipairs(Players:GetPlayers()) do local char=plr.Character; if char and char:FindFirstChild("BeastPowers") then beast=plr; break end end
+    if not TimerSettings.Runner or not beast then if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end; RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; return end
+    local powers=beast.Character and beast.Character:FindFirstChild("BeastPowers")
     local valueObj=powers and powers:FindFirstChildOfClass("NumberValue")
     if not valueObj then return end
-    local v=math.clamp(valueObj.Value,0,1)
-    local prev=LastRunnerValues[beast.UserId] or v
-    local state=RunnerStates[beast.UserId] or "cooldown"
-    if v<prev and v<1 then state="active" elseif v>prev or v>=1 then state="cooldown" end
-    RunnerStates[beast.UserId]=state; LastRunnerValues[beast.UserId]=v
-    local gui=RunnerBillboards[beast]
-    local head=char and char:FindFirstChild("Head")
-    if gui and gui.Adornee~=head then removeBillboard(RunnerBillboards,beast); gui=nil end
-    if not gui or not gui.Parent then gui=makePlayerTimerBillboard(beast,"XelahotRunnerTimer",3,24); RunnerBillboards[beast]=gui end
-    local label=gui and gui:FindFirstChild("Label")
-    if label then
-        local text
-        text=string.format("RUNNER %.1f%%",v*100)
-        label.Text=text
-    end
+    local v=math.clamp(tonumber(valueObj.Value) or 0,0,1)
+    LastRunnerValues[beast.UserId]=v
+    ensureRunnerScreen()
+    RunnerScreenText.Text=string.format("RUNNER  %.1f%%",v*100)
+    RunnerScreenFill.Size=UDim2.new(v,0,1,0)
 end
+
 local function stopHeadstart()
     if HeadstartConnection then HeadstartConnection:Disconnect(); HeadstartConnection=nil end
     if HeadstartGui then HeadstartGui:Destroy(); HeadstartGui=nil end
@@ -2116,9 +2098,11 @@ local function setTimerOption(option,value)
     elseif option=="Health" and not value then
         for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     elseif option=="Getup" and not value then
-        for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
-        GetupConnections={}
+        for _,row in pairs(GetupScreenRows) do if row then row:Destroy() end end
+        GetupScreenRows={}; GetupConnections={}
     elseif option=="Runner" and not value then
+        if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
+        RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil
         for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     elseif option=="Walkspeed" and not value then
         for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
@@ -2149,6 +2133,8 @@ task.spawn(function()
     stopHeadstart(); clearProgressBillboards()
     for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+    if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
+    if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
     for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
 end)
@@ -2177,6 +2163,7 @@ end)
 Players.PlayerRemoving:Connect(function(plr)
     removeBillboard(HealthBillboards,plr)
     removeBillboard(GetupBillboards,plr)
+    if GetupScreenRows[plr] then GetupScreenRows[plr]:Destroy(); GetupScreenRows[plr]=nil; updateGetupScreenRows() end
     removeBillboard(RunnerBillboards,plr)
     removeWalkspeedBillboard(plr)
     GetupConnections[plr]=nil
@@ -2240,19 +2227,56 @@ addPage(5, {
     {type="invoke", title="Reset ESP/Crosshair", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
 })
 
+-- Configuracoes persistentes (quando o executor disponibiliza readfile/writefile).
+local CONFIG_PATH="Xelahot/FTFX_Config.json"
+local function colorToArray(c) return {math.floor(c.R*255+0.5),math.floor(c.G*255+0.5),math.floor(c.B*255+0.5)} end
+local function arrayToColor(a, fallback) if type(a)=="table" and #a>=3 then return Color3.fromRGB(math.clamp(tonumber(a[1]) or 255,0,255),math.clamp(tonumber(a[2]) or 255,0,255),math.clamp(tonumber(a[3]) or 255,0,255)) end return fallback end
+local function buildConfig()
+    local cfg={timers={},esp={},progress={}}
+    for k,v in pairs(TimerSettings) do if type(v)=="boolean" or type(v)=="number" then cfg.timers[k]=v end end
+    for k,v in pairs(ESPConfig) do if typeof(v)=="Color3" then cfg.esp[k]=colorToArray(v) else cfg.esp[k]=v end end
+    for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={Text=colorToArray(style.Text),Fill=colorToArray(style.Fill),Background=colorToArray(style.Background)} end
+    cfg.getup={WhenToHit=GetupTimerSettings.WhenToHit,SmoothMode=GetupTimerSettings.SmoothMode,UpdateRate=GetupTimerSettings.UpdateRate}
+    return cfg
+end
+local function saveConfig()
+    if type(writefile)~="function" or type(makefolder)~="function" then notify("Este executor não oferece suporte a salvar arquivos."); return end
+    pcall(function() if type(isfolder)=="function" and not isfolder("Xelahot") then makefolder("Xelahot") elseif type(isfolder)~="function" then makefolder("Xelahot") end end)
+    local ok,err=pcall(function() writefile(CONFIG_PATH,HttpService:JSONEncode(buildConfig())) end)
+    notify(ok and "Configuração salva em Xelahot/FTFX_Config.json" or ("Falha ao salvar: "..tostring(err)))
+end
+local function loadConfig()
+    if type(readfile)~="function" or type(isfile)~="function" or not isfile(CONFIG_PATH) then notify("Nenhuma configuração salva encontrada."); return end
+    local ok,cfg=pcall(function() return HttpService:JSONDecode(readfile(CONFIG_PATH)) end)
+    if not ok or type(cfg)~="table" then notify("Arquivo de configuração inválido."); return end
+    for k,v in pairs(cfg.timers or {}) do if TimerSettings[k]~=nil then TimerSettings[k]=v end end
+    for k,v in pairs(cfg.esp or {}) do if ESPConfig[k]~=nil then ESPConfig[k]=typeof(ESPConfig[k])=="Color3" and arrayToColor(v,ESPConfig[k]) or v end end
+    for kind,style in pairs(cfg.progress or {}) do if ProgressStyle[kind] then for k,v in pairs(style) do if ProgressStyle[kind][k] then ProgressStyle[kind][k]=arrayToColor(v,ProgressStyle[kind][k]) end end end end
+    for k,v in pairs(cfg.getup or {}) do if GetupTimerSettings[k]~=nil then GetupTimerSettings[k]=v end end
+    TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
+    for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do if TimerSettings[opt] then setTimerOption(opt,true) end end
+    refreshPlayerESP(); notify("Configuração carregada.")
+end
+
 addPage(6, {
-    {type="toggle", title="PC Progress", description="Barra, porcentagem, quantidade de hackers e tempo estimado nos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
-    {type="page", title="PC Progress Customization", targetPage=12},
-    {type="toggle", title="Exit Progress", description="Progresso da abertura das saídas, porcentagem e tempo estimado.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
-    {type="toggle", title="Door Progress", description="Progresso de abertura das portas, nome de quem está abrindo e estimativa.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
-    {type="page", title="Door Progress Customization", targetPage=13},
-    {type="toggle", title="Getup Timer", description="Contagem regressiva de recuperação dos jogadores em ragdoll.", callback=function(v) setTimerOption("Getup",v) end},
-    {type="toggle", title="Runner Timer", description="Mostra carga/tempo de recuperação da habilidade Runner do Beast.", callback=function(v) setTimerOption("Runner",v) end},
-    {type="toggle", title="Health Timer", description="Mostra vida ou tempo restante dos jogadores e jogadores capturados.", callback=function(v) setTimerOption("Health",v) end},
-    {type="toggle", title="Walkspeed Detector", description="Mostra a velocidade horizontal dos outros jogadores sobre seus personagens.", callback=function(v) setTimerOption("Walkspeed",v) end},
-    {type="toggle", title="Headstart Tracker", description="Contagem regressiva durante 15 SEC HEAD START.", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
-    {type="page", title="Gadget Customization / Timer Settings", targetPage=9},
-    {type="invoke", title="Rescan Progress Objects", description="Refaz a busca por computadores, portas e saídas no mapa atual.", callback=scanProgressObjects},
+    {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
+    {type="toggle", title="PC Progress", description="Progresso dos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
+    {type="page", title="Personalizar PC Progress", targetPage=12},
+    {type="toggle", title="Door Progress", description="Progresso das portas.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
+    {type="page", title="Personalizar Door Progress", targetPage=13},
+    {type="toggle", title="Exit Progress", description="Progresso das saídas.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
+    {type="separator"}, {type="label", title="TIMERS DE JOGADORES"}, {type="separator"},
+    {type="toggle", title="Getup Timer", description="Tempo de recuperação com nome do jogador no canto inferior direito.", callback=function(v) setTimerOption("Getup",v) end},
+    {type="toggle", title="Health Timer", callback=function(v) setTimerOption("Health",v) end},
+    {type="toggle", title="Walkspeed Detector", callback=function(v) setTimerOption("Walkspeed",v) end},
+    {type="separator"}, {type="label", title="TIMER DA FERA / PARTIDA"}, {type="separator"},
+    {type="toggle", title="Runner Timer", description="Porcentagem e barra no centro inferior da tela.", callback=function(v) setTimerOption("Runner",v) end},
+    {type="toggle", title="Headstart Tracker", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
+    {type="separator"}, {type="label", title="CONFIGURAÇÕES E FERRAMENTAS"}, {type="separator"},
+    {type="page", title="Personalizações dos Timers", targetPage=9},
+    {type="invoke", title="Salvar configurações", description="Guarda cores e opções para a próxima execução.", callback=saveConfig},
+    {type="invoke", title="Carregar configurações salvas", description="Restaura as configurações gravadas.", callback=loadConfig},
+    {type="invoke", title="Rescan Progress Objects", callback=scanProgressObjects},
 })
 
 addPage(7, {
