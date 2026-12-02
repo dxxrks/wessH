@@ -889,6 +889,17 @@ local CurrentJump = 50
 local RopeMaxDistance = 18
 local RopeDebounce = {}
 local CrosshairSize, CrosshairGap, CrosshairThickness = 8, 5, 2
+-- Ajustes do Player ESP expostos na página ESP Customization.
+local ESPConfig = {
+    SurvivorFill = Color3.fromRGB(50, 255, 100),
+    BeastFill = Color3.fromRGB(255, 65, 65),
+    Outline = Color3.fromRGB(255, 255, 255),
+    SurvivorText = Color3.fromRGB(100, 255, 130),
+    BeastText = Color3.fromRGB(255, 90, 90),
+    FillTransparency = 0.55,
+    OutlineTransparency = 0.05,
+    ShowLabels = true,
+}
 
 local overlay = Instance.new("ScreenGui")
 overlay.Name = "XelahotFeatureOverlay"
@@ -942,10 +953,10 @@ local function addPlayerESP(plr)
     local highlight = Instance.new("Highlight")
     highlight.Name = "XelahotPlayerHighlight"
     highlight.Adornee = character
-    highlight.FillColor = isBeast and Color3.fromRGB(255, 65, 65) or Color3.fromRGB(50, 255, 100)
-    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
-    highlight.FillTransparency = 0.55
-    highlight.OutlineTransparency = 0.05
+    highlight.FillColor = isBeast and ESPConfig.BeastFill or ESPConfig.SurvivorFill
+    highlight.OutlineColor = ESPConfig.Outline
+    highlight.FillTransparency = ESPConfig.FillTransparency
+    highlight.OutlineTransparency = ESPConfig.OutlineTransparency
     highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     highlight.Parent = Workspace
 
@@ -955,6 +966,7 @@ local function addPlayerESP(plr)
     billboard.Size = UDim2.fromOffset(180, 32)
     billboard.StudsOffset = Vector3.new(0, 2.6, 0)
     billboard.AlwaysOnTop = true
+    billboard.Enabled = ESPConfig.ShowLabels
     billboard.Parent = overlay
 
     local label = Instance.new("TextLabel")
@@ -963,7 +975,7 @@ local function addPlayerESP(plr)
     label.Font = Enum.Font.GothamBold
     label.TextSize = 13
     label.TextStrokeTransparency = 0.25
-    label.TextColor3 = isBeast and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(100, 255, 130)
+    label.TextColor3 = isBeast and ESPConfig.BeastText or ESPConfig.SurvivorText
     label.Text = plr.DisplayName .. " (@" .. plr.Name .. ")"
     label.Parent = billboard
     PlayerHighlights[plr] = {highlight, billboard}
@@ -1304,7 +1316,7 @@ end
 -- Todos os indicadores são locais; os valores são lidos dos objetos replicados da experiência.
 local TimerSettings = {
     PC = false, Exit = false, Door = false, Getup = false,
-    Runner = false, Health = false, Headstart = false,
+    Runner = false, Health = false, Headstart = false, Walkspeed = false,
     PCSeconds = false, ExitSeconds = false, DoorSeconds = false,
     ShowOpener = true, HealthSeconds = true, HealthName = false,
     RunnerSeconds = true, SmoothGetup = true, GetupWindow = 0.30,
@@ -1315,6 +1327,8 @@ local ProgressBillboards = {}
 local HealthBillboards = {}
 local GetupBillboards = {}
 local RunnerBillboards = {}
+local WalkspeedBillboards = {}
+local WalkspeedLastPosition = {}
 local HeadstartGui, HeadstartConnection
 local HeadstartTriggered = false
 local ProgressScanAt = 0
@@ -1407,7 +1421,9 @@ local function scanProgressObjects()
         return
     end
     local nextObjects = {computers={},doors={},exits={}}
-    for _, obj in ipairs(map:GetDescendants()) do
+    -- O FTFX original varria o workspace inteiro (nao apenas CurrentMap),
+    -- pois portas/objetos podem ser reparentados durante a partida.
+    for _, obj in ipairs(Workspace:GetDescendants()) do
         local n = obj.Name:lower()
         if not string.find(n,"trigger") and validMapObject(obj) then
             local kind
@@ -1608,6 +1624,40 @@ local function updateGetupTimers()
         else removeBillboard(GetupBillboards,plr); GetupConnections[plr]=nil end
     end
 end
+local function removeWalkspeedBillboard(plr)
+    local record = WalkspeedBillboards[plr]
+    if record and record.gui and record.gui.Parent then record.gui:Destroy() end
+    WalkspeedBillboards[plr] = nil
+end
+local function updateWalkspeedDetector()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and TimerSettings.Walkspeed then
+            local char = plr.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local head = char and char:FindFirstChild("Head")
+            if root and head then
+                local record = WalkspeedBillboards[plr]
+                if not record or not record.gui.Parent or record.gui.Adornee ~= head then
+                    removeWalkspeedBillboard(plr)
+                    local gui, label = makePlayerTimerBillboard(plr, "XelahotWalkspeed", 5, 24)
+                    if gui then WalkspeedBillboards[plr] = {gui=gui, label=label} end
+                    record = WalkspeedBillboards[plr]
+                end
+                if record and record.label then
+                    local velocity = root.AssemblyLinearVelocity
+                    local speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
+                    record.label.Text = string.format("SPEED %.1f", speed)
+                    record.label.TextColor3 = speed > 22 and Color3.fromRGB(255, 75, 75) or Color3.fromRGB(255,255,255)
+                end
+            else
+                removeWalkspeedBillboard(plr)
+            end
+        else
+            removeWalkspeedBillboard(plr)
+        end
+    end
+end
+
 local function updateRunnerTimer()
     local beast
     for _,plr in ipairs(Players:GetPlayers()) do
@@ -1676,6 +1726,8 @@ local function setTimerOption(option,value)
         GetupConnections={}
     elseif option=="Runner" and not value then
         for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
+    elseif option=="Walkspeed" and not value then
+        for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
     elseif option=="Headstart" and not value then stopHeadstart() end
 end
 
@@ -1690,6 +1742,7 @@ task.spawn(function()
             if TimerSettings.Health then pcall(updateHealthTimers) end
             if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
             if TimerSettings.Runner then pcall(updateRunnerTimer) end
+            if TimerSettings.Walkspeed then pcall(updateWalkspeedDetector) end
         end
         local status=ReplicatedStorage:FindFirstChild("GameStatus")
         if status and status.Value=="15 SEC HEAD START" then
@@ -1703,6 +1756,7 @@ task.spawn(function()
     for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
     for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
+    for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
 end)
 
 -- Cleanup e atualizações contínuas.
@@ -1730,6 +1784,7 @@ Players.PlayerRemoving:Connect(function(plr)
     removeBillboard(HealthBillboards,plr)
     removeBillboard(GetupBillboards,plr)
     removeBillboard(RunnerBillboards,plr)
+    removeWalkspeedBillboard(plr)
     GetupConnections[plr]=nil
     LastRunnerValues[plr.UserId]=nil
     RunnerStates[plr.UserId]=nil
@@ -1744,26 +1799,24 @@ Players.PlayerRemoving:Connect(function(plr)
     end
 end)
 
--- UI Xelahot: nomes e estrutura em páginas, sem importar Obsidian/ícones do FTFX.
+-- Navegacao por categorias: cada recurso e sua customizacao ficam agrupados.
+-- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
-    {type="toggle", title="Player ESP", description="Highlight, nome, função e distância dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
-    {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
-    {type="toggle", title="Box ESP", description="Caixa 2D ao redor dos personagens.", callback=function(v) FeatureState.BoxESP=v end},
-    {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
-    {type="toggle", title="Computer ESP", description="Destaca computadores no CurrentMap.", callback=function(v) FeatureState.PCESP=v; refreshMapESP("PC",v) end},
-    {type="toggle", title="Tube ESP", description="Destaca tubos/cápsulas no CurrentMap.", callback=function(v) FeatureState.TubeESP=v; refreshMapESP("Tube",v) end},
-    {type="toggle", title="Door ESP", description="Destaca portas no CurrentMap.", callback=function(v) FeatureState.DoorESP=v; refreshMapESP("Door",v) end},
-    {type="toggle", title="Exit ESP", description="Destaca saídas no CurrentMap.", callback=function(v) FeatureState.ExitESP=v; refreshMapESP("Exit",v) end},
-    {type="page", title="ESP Customization", targetPage=5},
+    {type="page", title="Player ESP", targetPage=10},
+    {type="page", title="Gadgets / Timers", targetPage=6},
+    {type="page", title="Camera Views", targetPage=3},
+    {type="page", title="Movement", targetPage=4},
+    {type="page", title="General Customization", targetPage=2},
+    {type="page", title="Crosshair / Misc", targetPage=5},
+    {type="page", title="Danger Settings", targetPage=7},
+    {type="page", title="Rope Settings", targetPage=8},
 })
 
 addPage(2, {
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
-    {type="toggle", title="Walkspeed Detector", description="Exibe a velocidade local no HUD.", callback=function(v) if v then statusLabel.Visible=true end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
     {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
     {type="invoke", title="Refresh Map ESP", description="Atualiza os destaques dos objetos do mapa.", callback=function() refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP) end},
-    {type="page", title="Gadget Customization", targetPage=6},
 })
 
 addPage(3, {
@@ -1775,7 +1828,7 @@ addPage(3, {
 })
 
 addPage(4, {
-    {type="toggle", title="Enable Speed", description="Aplica WalkSpeed local; configure o servidor para replicação autoritativa.", callback=function(v) FeatureState.SpeedEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.WalkSpeed=16 end end end},
+    {type="toggle", title="Enable Speed", description="Aplica WalkSpeed local; para replicação autoritativa configure o servidor.", callback=function(v) FeatureState.SpeedEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.WalkSpeed=16 end end end},
     {type="slider", title="WalkSpeed", defaultValue=24,minValue=8,maxValue=80,callback=function(v) CurrentSpeed=v; if FeatureState.SpeedEnabled then setMovement() end end},
     {type="toggle", title="Enable Jump", description="Aplica JumpPower local.", callback=function(v) FeatureState.JumpEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.JumpPower=50 end end end},
     {type="slider", title="Jump Power", defaultValue=50,minValue=20,maxValue=120,callback=function(v) CurrentJump=v; if FeatureState.JumpEnabled then setMovement() end end},
@@ -1786,61 +1839,49 @@ addPage(4, {
 })
 
 addPage(5, {
+    {type="toggle", title="Crosshair Enabled", callback=function(v) FeatureState.Crosshair=v; crosshairGui.Visible=v end},
     {type="slider", title="Crosshair Size", defaultValue=8,minValue=2,maxValue=30,callback=function(v) CrosshairSize=v; updateCrosshair() end},
     {type="slider", title="Crosshair Gap", defaultValue=5,minValue=0,maxValue=25,callback=function(v) CrosshairGap=v; updateCrosshair() end},
     {type="slider", title="Crosshair Thickness", defaultValue=2,minValue=1,maxValue=8,callback=function(v) CrosshairThickness=v; updateCrosshair() end},
-    {type="toggle", title="Crosshair Enabled", callback=function(v) FeatureState.Crosshair=v; crosshairGui.Visible=v end},
     {type="invoke", title="Reset ESP/Crosshair", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
 })
 
 addPage(6, {
-    {type="toggle", title="PC Progress", description="Barra de progresso, porcentagem, quantidade de hackers e tempo estimado nos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
-    {type="toggle", title="Exit Progress", description="Progresso da abertura das saídas com porcentagem e estimativa de tempo.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
+    {type="toggle", title="PC Progress", description="Barra, porcentagem, quantidade de hackers e tempo estimado nos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
+    {type="toggle", title="Exit Progress", description="Progresso da abertura das saídas, porcentagem e tempo estimado.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
     {type="toggle", title="Door Progress", description="Progresso de abertura das portas, nome de quem está abrindo e estimativa.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
-    {type="toggle", title="Getup Timer", description="Contagem regressiva de recuperação dos jogadores em ragdoll, com janela de cor configurável.", callback=function(v) setTimerOption("Getup",v) end},
+    {type="toggle", title="Getup Timer", description="Contagem regressiva de recuperação dos jogadores em ragdoll.", callback=function(v) setTimerOption("Getup",v) end},
     {type="toggle", title="Runner Timer", description="Mostra carga/tempo de recuperação da habilidade Runner do Beast.", callback=function(v) setTimerOption("Runner",v) end},
     {type="toggle", title="Health Timer", description="Mostra vida ou tempo restante dos jogadores e jogadores capturados.", callback=function(v) setTimerOption("Health",v) end},
-    {type="toggle", title="Headstart Tracker", description="Inicia a contagem regressiva quando GameStatus indica 15 SEC HEAD START.", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
-    {type="page", title="Timer Customization", targetPage=9},
+    {type="toggle", title="Walkspeed Detector", description="Mostra a velocidade horizontal dos outros jogadores sobre seus personagens.", callback=function(v) setTimerOption("Walkspeed",v) end},
+    {type="toggle", title="Headstart Tracker", description="Contagem regressiva durante 15 SEC HEAD START.", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
+    {type="page", title="Gadget Customization / Timer Settings", targetPage=9},
     {type="invoke", title="Rescan Progress Objects", description="Refaz a busca por computadores, portas e saídas no mapa atual.", callback=scanProgressObjects},
 })
 
-addPage(9, {
-    {type="toggle", title="PC Display Seconds", description="Inclui a estimativa de segundos na barra de computador.", callback=function(v) TimerSettings.PCSeconds=v end},
-    {type="toggle", title="Exit Display Seconds", description="Inclui a estimativa de segundos na barra de saída.", callback=function(v) TimerSettings.ExitSeconds=v end},
-    {type="toggle", title="Door Display Seconds", description="Inclui a estimativa de segundos na barra de porta.", callback=function(v) TimerSettings.DoorSeconds=v end},
-    {type="toggle", title="Display Opener Name", description="Mostra quem está abrindo portas e saídas.", isOn=true, callback=function(v) TimerSettings.ShowOpener=v end},
-    {type="toggle", title="Health Display Seconds", description="Mostra tempo estimado em vez de porcentagem de vida.", isOn=true, callback=function(v) TimerSettings.HealthSeconds=v end},
-    {type="toggle", title="Health Display Name", description="Mostra o nome acima do indicador de vida.", callback=function(v) TimerSettings.HealthName=v end},
-    {type="toggle", title="Runner Display Seconds", description="Mostra estimativa de tempo em vez de porcentagem da carga Runner.", isOn=true, callback=function(v) TimerSettings.RunnerSeconds=v end},
-    {type="toggle", title="Smooth Getup Timer", description="Interpola visualmente a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v end},
-    {type="slider", title="Getup Hit Window", description="Limiar em segundos para mudar a cor do timer de recuperação.", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v end},
-    {type="slider", title="Getup Update Rate", description="Frequência de atualização visual em milissegundos.", defaultValue=30,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000 end},
-})
-
 addPage(7, {
-    {type="toggle", title="Never Fail Hacking", description="Envia SetPlayerMinigameResult(true) para o RemoteEvent da experiência enquanto ativo.", callback=function(v)
+    {type="toggle", title="Never Fail Hacking", description="Usa o RemoteEvent SetPlayerMinigameResult da sua experiência.", callback=function(v)
         FeatureState.NeverFail=v
         setLoop("NeverFail",v,0.1,function()
             local remote=ReplicatedStorage:FindFirstChild("RemoteEvent")
             if remote and remote:IsA("RemoteEvent") then remote:FireServer("SetPlayerMinigameResult",true) end
         end)
     end},
-    {type="invoke", title="Give Fatigue", description="Dispara a ação Jumped no PowersEvent do Beast.", callback=function() fireBeastAction("Jumped") end},
-    {type="toggle", title="Auto Fatigue", description="Repete Give Fatigue no intervalo configurado.", callback=function(v) FeatureState.AutoFatigue=v; setLoop("AutoFatigue",v,2,function() fireBeastAction("Jumped") end) end},
+    {type="invoke", title="Give Fatigue", description="Executa a ação Jumped no PowersEvent.", callback=function() fireBeastAction("Jumped") end},
+    {type="toggle", title="Auto Fatigue", callback=function(v) FeatureState.AutoFatigue=v; setLoop("AutoFatigue",v,2,function() fireBeastAction("Jumped") end) end},
     {type="slider", title="Fatigue Interval", defaultValue=2,minValue=0.2,maxValue=10,isFloating=true,callback=function(v) FeatureState.FatigueInterval=v; if FeatureState.AutoFatigue then setLoop("AutoFatigue",true,v,function() fireBeastAction("Jumped") end) end end},
-    {type="invoke", title="Use Beast Ability", description="Dispara Input no PowersEvent do Beast.", callback=function() fireBeastAction("Input") end},
+    {type="invoke", title="Use Beast Ability", callback=function() fireBeastAction("Input") end},
     {type="toggle", title="Auto Ability", callback=function(v) FeatureState.AutoAbility=v; setLoop("AutoAbility",v,3,function() fireBeastAction("Input") end) end},
     {type="slider", title="Ability Interval", defaultValue=3,minValue=0.2,maxValue=15,isFloating=true,callback=function(v) FeatureState.AbilityInterval=v; if FeatureState.AutoAbility then setLoop("AutoAbility",true,v,function() fireBeastAction("Input") end) end end},
-    {type="invoke", title="Unrope Player", description="Dispara HammerClick no HammerEvent do Beast.", callback=unropePlayer},
+    {type="invoke", title="Unrope Player", callback=unropePlayer},
     {type="toggle", title="Auto Unrope", callback=function(v) FeatureState.AutoUnrope=v; setLoop("AutoUnrope",v,1,function() unropePlayer() end) end},
-    {type="toggle", title="Flop Helper", description="Alterna o estado Physics/GetUp do Humanoid local.", callback=function(v) FeatureState.FlopHelper=v; setLoop("FlopHelper",v,2,doFlop) end},
+    {type="toggle", title="Flop Helper", callback=function(v) FeatureState.FlopHelper=v; setLoop("FlopHelper",v,2,doFlop) end},
     {type="invoke", title="Flop Now", callback=doFlop},
 })
 
 addPage(8, {
     {type="textfield", title="Rope Target", description="Nome exato do jogador alvo.", defaultValue=""},
-    {type="invoke", title="Rope Selected Player", description="Usa HammerTieUp no alvo ragdolled selecionado.", callback=function()
+    {type="invoke", title="Rope Selected Player", callback=function()
         local item=_G.XelahotUI and _G.XelahotUI.getItem("Rope Target")
         local targetName=item and item.getValue and item.getValue() or ""
         local target=Players:FindFirstChild(targetName)
@@ -1853,11 +1894,48 @@ addPage(8, {
         local ragdoll=stats and stats:FindFirstChild("Ragdoll")
         if remote and root and ragdoll and ragdoll.Value then remote:FireServer("HammerTieUp",root,root.Position) else notify("Alvo/estado ragdoll/remote inválido.") end
     end},
-    {type="toggle", title="Auto Rope Helper", description="Tenta prender jogadores em ragdoll próximos, usando o HammerEvent do jogo.", callback=function(v) FeatureState.AutoRope=v; setLoop("AutoRope",v,0.35,ropeNearestRagdolled) end},
+    {type="toggle", title="Auto Rope Helper", description="Prende jogadores ragdolled próximos, usando o HammerEvent do jogo.", callback=function(v) FeatureState.AutoRope=v; setLoop("AutoRope",v,0.35,ropeNearestRagdolled) end},
     {type="slider", title="Rope Max Distance", defaultValue=18,minValue=5,maxValue=60,callback=function(v) RopeMaxDistance=v end},
     {type="invoke", title="Stop All Auto Actions", callback=function()
         for _,name in ipairs({"AutoFatigue","AutoAbility","AutoUnrope","AutoRope","NeverFail","FlopHelper"}) do FeatureState[name]=false; if AutoLoops[name] then task.cancel(AutoLoops[name]); AutoLoops[name]=nil end end
     end},
+})
+
+addPage(9, {
+    {type="toggle", title="PC Display Seconds", description="Inclui estimativa de segundos na barra do computador.", callback=function(v) TimerSettings.PCSeconds=v end},
+    {type="toggle", title="Exit Display Seconds", description="Inclui estimativa de segundos na barra da saída.", callback=function(v) TimerSettings.ExitSeconds=v end},
+    {type="toggle", title="Door Display Seconds", description="Inclui estimativa de segundos na barra da porta.", callback=function(v) TimerSettings.DoorSeconds=v end},
+    {type="toggle", title="Display Opener Name", description="Mostra quem está abrindo portas e saídas.", isOn=true, callback=function(v) TimerSettings.ShowOpener=v end},
+    {type="toggle", title="Health Display Seconds", description="Mostra tempo estimado em vez de porcentagem.", isOn=true, callback=function(v) TimerSettings.HealthSeconds=v end},
+    {type="toggle", title="Health Display Name", description="Mostra o nome acima do indicador de vida.", callback=function(v) TimerSettings.HealthName=v end},
+    {type="toggle", title="Runner Display Seconds", description="Mostra tempo estimado em vez da porcentagem da carga.", isOn=true, callback=function(v) TimerSettings.RunnerSeconds=v end},
+    {type="toggle", title="Smooth Getup Timer", description="Interpola a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v end},
+    {type="slider", title="Getup Hit Window", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v end},
+    {type="slider", title="Getup Update Rate (ms)", defaultValue=30,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000 end},
+})
+
+addPage(10, {
+    {type="toggle", title="Player ESP", description="Ativa Highlight e nome dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
+    {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
+    {type="toggle", title="Box ESP", description="Caixa 2D ao redor dos personagens.", callback=function(v) FeatureState.BoxESP=v end},
+    {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
+    {type="toggle", title="Computer ESP", description="Destaca computadores no CurrentMap.", callback=function(v) FeatureState.PCESP=v; refreshMapESP("PC",v) end},
+    {type="toggle", title="Tube ESP", description="Destaca tubos/cápsulas no CurrentMap.", callback=function(v) FeatureState.TubeESP=v; refreshMapESP("Tube",v) end},
+    {type="toggle", title="Door ESP", description="Destaca portas no CurrentMap.", callback=function(v) FeatureState.DoorESP=v; refreshMapESP("Door",v) end},
+    {type="toggle", title="Exit ESP", description="Destaca saídas no CurrentMap.", callback=function(v) FeatureState.ExitESP=v; refreshMapESP("Exit",v) end},
+    {type="page", title="ESP Customization", targetPage=11},
+})
+
+addPage(11, {
+    {type="toggle", title="Show Player Labels", description="Exibe ou oculta os nomes acima dos jogadores.", isOn=true, callback=function(v) ESPConfig.ShowLabels=v; refreshPlayerESP() end},
+    {type="slider", title="Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.FillTransparency=v/100; refreshPlayerESP() end},
+    {type="slider", title="Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.OutlineTransparency=v/100; refreshPlayerESP() end},
+    {type="slider", title="Survivor Fill - Red", defaultValue=50,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(v,ESPConfig.SurvivorFill.G*255,ESPConfig.SurvivorFill.B*255); refreshPlayerESP() end},
+    {type="slider", title="Survivor Fill - Green", defaultValue=255,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(ESPConfig.SurvivorFill.R*255,v,ESPConfig.SurvivorFill.B*255); refreshPlayerESP() end},
+    {type="slider", title="Survivor Fill - Blue", defaultValue=100,minValue=0,maxValue=255,callback=function(v) ESPConfig.SurvivorFill=Color3.fromRGB(ESPConfig.SurvivorFill.R*255,ESPConfig.SurvivorFill.G*255,v); refreshPlayerESP() end},
+    {type="slider", title="Beast Fill - Red", defaultValue=255,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(v,ESPConfig.BeastFill.G*255,ESPConfig.BeastFill.B*255); refreshPlayerESP() end},
+    {type="slider", title="Beast Fill - Green", defaultValue=65,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(ESPConfig.BeastFill.R*255,v,ESPConfig.BeastFill.B*255); refreshPlayerESP() end},
+    {type="slider", title="Beast Fill - Blue", defaultValue=65,minValue=0,maxValue=255,callback=function(v) ESPConfig.BeastFill=Color3.fromRGB(ESPConfig.BeastFill.R*255,ESPConfig.BeastFill.G*255,v); refreshPlayerESP() end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
