@@ -1397,6 +1397,7 @@ local ProgressStyle = {
 }
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
+local ProgressAttachments = {}
 local HealthBillboards = {}
 local GetupBillboards = {}
 local RunnerBillboards = {}
@@ -1428,61 +1429,96 @@ local function clearProgressBillboards()
     for object, gui in pairs(ProgressBillboards) do
         if gui and gui.Parent then gui:Destroy() end
         ProgressBillboards[object] = nil
+        ProgressAttachments[object] = nil
     end
 end
+
+local function getProgressWorldPosition(object)
+    if object:IsA("BasePart") then return object.Position end
+    if object:IsA("Model") then
+        local ok, boundsCFrame = pcall(function() return object:GetBoundingBox() end)
+        if ok and boundsCFrame then return boundsCFrame.Position end
+        local pivotOk, pivot = pcall(function() return object:GetPivot() end)
+        if pivotOk and pivot then return pivot.Position end
+    end
+    return nil
+end
+
+-- Visual do BillboardGui copiado dos parâmetros originais do FTFX.
+-- Computer/Exit: Size 25x25, offset 13/10 studs e elementos RelativeYY.
+-- Door: Size 10x10, offset zero e elementos RelativeYY.
 local function makeProgressBillboard(object, kind)
     local adornee = getAdornee(object)
     if not adornee then return nil end
     local old = ProgressBillboards[object]
-    if old and old.Parent then return old end
+    if old and old.Parent then
+        old.Adornee = adornee
+        return old
+    end
+
+    local isDoor = kind == "door"
     local gui = Instance.new("BillboardGui")
     gui.Name = "XelahotProgress_" .. kind
     gui.Adornee = adornee
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Active = true
     gui.AlwaysOnTop = true
-    gui.LightInfluence = 0
-    gui.Size = UDim2.fromOffset(104, 24)
-    gui.StudsOffset = Vector3.new(0, 0, 0)
+    gui.LightInfluence = 1
+    gui.Size = isDoor and UDim2.new(10, 0, 10, 0) or UDim2.new(25, 0, 25, 0)
+    gui.StudsOffset = isDoor and Vector3.new(0, 0, 0)
+        or (kind == "computer" and Vector3.new(0, 13, 0) or Vector3.new(0, 10, 0))
     gui.Enabled = false
     gui.Parent = playerGui
-    local name = Instance.new("TextLabel")
-    name.Name = "Opener"
-    name.BackgroundTransparency = 1
-    name.Size = UDim2.new(1,0,0,0)
-    name.Position = UDim2.fromOffset(0,0)
-    name.Font = Enum.Font.GothamBold
-    name.TextSize = 10
-    name.TextColor3 = Color3.fromRGB(255,255,0)
-    name.TextStrokeTransparency = 0.4
-    name.Text = ""
-    name.Parent = gui
+
+    local bar = Instance.new("TextLabel")
+    bar.Name = "Bar"
+    bar.Parent = gui
+    bar.AnchorPoint = Vector2.new(0.5, 0)
+    bar.BackgroundColor3 = Color3.fromRGB(32, 32, 32)
+    bar.BackgroundTransparency = 0.4
+    bar.BorderSizePixel = 0
+    bar.Position = isDoor and UDim2.new(0.5, 0, 0.6, 0) or UDim2.new(0.5, 0, 0.94, 0)
+    bar.Size = isDoor and UDim2.new(0.7, 0, 0.08, 0) or UDim2.new(0.5, 0, 0.04, 0)
+    bar.SizeConstraint = Enum.SizeConstraint.RelativeYY
+    bar.Text = ""
+
+    local fill = Instance.new("TextLabel")
+    fill.Name = "Fill"
+    fill.Parent = bar
+    fill.BackgroundColor3 = kind == "door" and Color3.fromRGB(133, 88, 0)
+        or (kind == "exit" and Color3.fromRGB(85, 255, 127) or Color3.fromRGB(255, 255, 255))
+    fill.BackgroundTransparency = 0.1
+    fill.BorderSizePixel = 0
+    fill.Size = UDim2.new(0, 0, 1, 0)
+    fill.ZIndex = 2
+    fill.Text = ""
+
     local pct = Instance.new("TextLabel")
     pct.Name = "Percentage"
-    pct.BackgroundTransparency = 1
-    pct.Size = UDim2.new(1,0,1,0)
-    pct.Position = UDim2.fromOffset(0,0)
-    pct.Font = Enum.Font.GothamBold
-    pct.TextSize = 10
-    pct.ZIndex = 3
-    pct.TextColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Text) or timerColor(kind)
-    pct.TextStrokeTransparency = 0.35
-    pct.Text = "0.0%"
     pct.Parent = gui
-    local back = Instance.new("Frame")
-    back.Name = "Bar"
-    back.BorderSizePixel = 0
-    back.ZIndex = 1
-    back.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Background) or Color3.fromRGB(32,32,32)
-    back.BackgroundTransparency = 0.15
-    back.Size = UDim2.fromOffset(92,14)
-    back.Position = UDim2.new(0.5,-46,0.5,-7)
-    back.Parent = gui
-    local fill = Instance.new("Frame")
-    fill.Name = "Fill"
-    fill.BorderSizePixel = 0
-    fill.ZIndex = 2
-    fill.BackgroundColor3 = (ProgressStyle[kind] and ProgressStyle[kind].Fill) or timerColor(kind)
-    fill.Size = UDim2.new(0,0,1,0)
-    fill.Parent = back
+    pct.AnchorPoint = Vector2.new(0.5, 0)
+    pct.BackgroundTransparency = 1
+    pct.Position = isDoor and UDim2.new(0.5, 0, 0.45, 0) or UDim2.new(0.5, 0, 0.89, 0)
+    pct.Size = isDoor and UDim2.new(0.7, 0, 0.1, 0) or UDim2.new(0.5, 0, 0.04, 0)
+    pct.SizeConstraint = Enum.SizeConstraint.RelativeYY
+    pct.Text = "0.000%"
+    pct.TextColor3 = kind == "door" and Color3.fromRGB(133, 88, 0)
+        or (kind == "exit" and Color3.fromRGB(85, 255, 127) or Color3.fromRGB(255, 255, 255))
+    pct.TextScaled = true
+
+    local opener = Instance.new("TextLabel")
+    opener.Name = "Opener"
+    opener.Parent = gui
+    opener.AnchorPoint = Vector2.new(0.5, 0)
+    opener.BackgroundTransparency = 1
+    opener.Position = isDoor and UDim2.new(0.5, 0, 0.3, 0) or UDim2.new(0.5, 0, 0.84, 0)
+    opener.Size = isDoor and UDim2.new(0.7, 0, 0.12, 0) or UDim2.new(0.5, 0, 0.04, 0)
+    opener.SizeConstraint = Enum.SizeConstraint.RelativeYY
+    opener.Text = ""
+    opener.TextColor3 = Color3.fromRGB(255, 255, 0)
+    opener.TextScaled = true
+    opener.TextStrokeTransparency = 0.5
+
     ProgressBillboards[object] = gui
     return gui
 end
@@ -1508,7 +1544,7 @@ local function scanProgressObjects()
             elseif n=="singledoor" or n=="doubledoor" then kind="door" end
             if kind then
                 local old = ProgressObjects[kind == "computer" and "computers" or (kind=="exit" and "exits" or "doors")][obj]
-                local record = old or {progress=0,lastProgress=0,lastUpdate=os.clock(),timeRemaining=nil,playerName="",hackerCount=0}
+                local record = old or {progress=0,lastProgress=0,lastUpdate=os.clock(),lastUpdateTime=os.clock(),timeRemaining=nil,playerName="",hackerCount=0}
                 local bucket = kind=="computer" and nextObjects.computers or (kind=="exit" and nextObjects.exits or nextObjects.doors)
                 bucket[obj]=record
                 makeProgressBillboard(obj,kind)
@@ -1517,7 +1553,10 @@ local function scanProgressObjects()
     end
     for object, gui in pairs(ProgressBillboards) do
         local still = nextObjects.computers[object] or nextObjects.doors[object] or nextObjects.exits[object]
-        if not still then if gui then gui:Destroy() end; ProgressBillboards[object]=nil end
+        if not still then
+            if gui then gui:Destroy() end
+            ProgressBillboards[object]=nil; ProgressAttachments[object]=nil
+        end
     end
     ProgressObjects=nextObjects
 end
@@ -1526,7 +1565,18 @@ local function nearestObject(position, bucket, maxDistance)
     for object in pairs(bucket) do
         local part=getAdornee(object)
         if part and part:IsDescendantOf(Workspace) then
-            local distance=(part.Position-position).Magnitude
+            -- Igual ao getObjectPosition do FTFX: PrimaryPart, depois Pivot,
+            -- e por último a primeira BasePart encontrada (não o bounding box).
+            local objectPosition = part.Position
+            if object:IsA("Model") then
+                if object.PrimaryPart then
+                    objectPosition = object.PrimaryPart.Position
+                else
+                    local ok, pivot = pcall(function() return object:GetPivot() end)
+                    if ok and pivot then objectPosition = pivot.Position end
+                end
+            end
+            local distance=(objectPosition-position).Magnitude
             if distance <= maxDistance and (not bestDistance or distance<bestDistance) then best,bestDistance=object,distance end
         end
     end
@@ -1542,94 +1592,216 @@ local function estimateProgressTime(kind, progress, data)
     return (1-progress)*1.5
 end
 local function updateProgressBillboard(object, kind, data)
-    local gui=ProgressBillboards[object]
+    local gui = ProgressBillboards[object]
     if not gui then return end
-    local enabled=(kind=="computer" and TimerSettings.PC) or (kind=="exit" and TimerSettings.Exit) or (kind=="door" and TimerSettings.Door)
-    gui.Enabled=enabled
+    local enabled = (kind == "computer" and TimerSettings.PC)
+        or (kind == "exit" and TimerSettings.Exit)
+        or (kind == "door" and TimerSettings.Door)
+    local adornee = getAdornee(object)
+    if not adornee or not adornee:IsDescendantOf(Workspace) then
+        gui.Enabled = false
+        return
+    end
+    gui.Adornee = adornee
+    gui.Enabled = enabled
     if not enabled then return end
-    local progress=math.clamp(data.progress or 0,0,1)
-    local seconds=data.timeRemaining
-    local showSeconds=(kind=="computer" and TimerSettings.PCSeconds) or (kind=="exit" and TimerSettings.ExitSeconds) or (kind=="door" and TimerSettings.DoorSeconds)
-    local pct=gui:FindFirstChild("Percentage")
-    local bar=gui:FindFirstChild("Bar")
-    local fill=bar and bar:FindFirstChild("Fill")
-    local opener=gui:FindFirstChild("Opener")
-    local style=ProgressStyle[kind]
-    if pct and style then pct.TextColor3=style.Text end
-    if bar and style then bar.BackgroundColor3=style.Background end
-    if fill and style then fill.BackgroundColor3=style.Fill end
-    if pct then pct.Text=string.format("%.1f%%",progress*100)..(showSeconds and seconds and seconds>0 and string.format(" | %.2fs",seconds) or "") end
-    if fill then fill.Size=UDim2.new(progress,0,1,0) end
+
+    local progress = math.clamp(data.progress or 0, 0, 1)
+    local seconds = data.timeRemaining
+    local showSeconds = (kind == "computer" and TimerSettings.PCSeconds)
+        or (kind == "exit" and TimerSettings.ExitSeconds)
+        or (kind == "door" and TimerSettings.DoorSeconds)
+    local pct = gui:FindFirstChild("Percentage")
+    local bar = gui:FindFirstChild("Bar")
+    local fill = bar and bar:FindFirstChild("Fill")
+    local opener = gui:FindFirstChild("Opener")
+    local style = ProgressStyle[kind]
+    if pct and style then pct.TextColor3 = style.Text end
+    if bar and style then bar.BackgroundColor3 = style.Background end
+    if fill and style then fill.BackgroundColor3 = style.Fill end
+    if pct then
+        pct.Text = string.format("%.1f%%", progress * 100)
+            .. (showSeconds and seconds and seconds > 0 and string.format(" | %.2fs", seconds) or "")
+    end
+    if fill then fill.Size = UDim2.new(progress, 0, 1, 0) end
     if opener then
-        opener.Visible=false
-        opener.Text=data.playerName or ""
+        local showName = TimerSettings.ShowOpener and kind ~= "computer" and (data.playerName or "") ~= ""
+        opener.Visible = showName
+        opener.Text = showName and data.playerName or ""
+        opener.TextColor3 = Color3.fromRGB(255, 255, 0)
     end
 end
 local function isDoorLocked(door)
-    local trigger=door:FindFirstChild("DoorTrigger",true)
-    local sign=trigger and trigger:FindFirstChild("ActionSign",true)
+    local trigger=door:FindFirstChild("DoorTrigger")
+    local sign=trigger and trigger:FindFirstChild("ActionSign")
     if sign and sign:IsA("ValueBase") then return sign.Value~=11 end
     return true
 end
+-- Tracker de progresso e dimensionamento visual baseados no FTFX original.
+local function isExitOpen(exit)
+    local exitTrigger = exit:FindFirstChild("ExitDoorTrigger")
+    return exitTrigger == nil
+end
+
+local function calculateTimeRemaining(object, objectType, progress, data)
+    if progress <= 0 or progress >= 1 then return nil end
+    local currentTime = os.clock()
+    if objectType == "computer" then
+        local hackerCount = math.max(1, data.hackerCount or 1)
+        return ((1 - progress) * 50) / hackerCount
+    elseif objectType == "door" then
+        local deltaProgress = progress - (data.lastProgress or 0)
+        local elapsed = currentTime - (data.lastUpdateTime or currentTime)
+        if deltaProgress > 0 and elapsed > 0 then
+            local progressPerSecond = deltaProgress / elapsed
+            return (1 - progress) / progressPerSecond
+        end
+        local beastCharacter = getBeastCharacter()
+        local beastPlayer = beastCharacter and Players:GetPlayerFromCharacter(beastCharacter)
+        local isBeastOpening = beastPlayer ~= nil and data.playerName == beastPlayer.Name
+        return (1 - progress) * (isBeastOpening and 1 or 1.5)
+    elseif objectType == "exit" then
+        return (1 - progress) * 11
+    end
+    return nil
+end
+
+local function updateObjectProgress(object, progress, playerName, kind)
+    local bucket = kind == "computer" and ProgressObjects.computers
+        or (kind == "door" and ProgressObjects.doors or ProgressObjects.exits)
+    local data = bucket[object]
+    if not data then return end
+    data.lastProgress = data.progress or 0
+    data.progress = math.clamp(tonumber(progress) or 0, 0, 1)
+    data.playerName = playerName or ""
+    data.timeRemaining = calculateTimeRemaining(object, kind, data.progress, data)
+    data.lastUpdateTime = os.clock()
+    data.lastUpdate = data.lastUpdateTime
+end
+
+local function maintainProgressBillboards()
+    for object, data in pairs(ProgressObjects.computers) do
+        if object.Parent then
+            data.timeRemaining = calculateTimeRemaining(object, "computer", data.progress or 0, data)
+            updateProgressBillboard(object, "computer", data)
+        end
+    end
+    for object, data in pairs(ProgressObjects.doors) do
+        if object.Parent then updateProgressBillboard(object, "door", data) end
+    end
+    for object, data in pairs(ProgressObjects.exits) do
+        if object.Parent then updateProgressBillboard(object, "exit", data) end
+    end
+end
+
 local function updateProgressTrackers()
-    local playersData={}
-    local hackerCounts={}
-    for computer in pairs(ProgressObjects.computers) do hackerCounts[computer]=0 end
-    for _,plr in ipairs(Players:GetPlayers()) do
-        local char=plr.Character
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        local stats=plr:FindFirstChild("TempPlayerStatsModule")
-        if root and stats then
-            local action=stats:FindFirstChild("ActionProgress")
-            local ragdoll=stats:FindFirstChild("Ragdoll")
-            local anim=stats:FindFirstChild("CurrentAnimation")
-            local progress=action and tonumber(action.Value) or 0
-            if progress>0 and not (ragdoll and ragdoll.Value) then
-                local animation=anim and tostring(anim.Value) or ""
-                table.insert(playersData,{player=plr,position=root.Position,progress=math.clamp(progress,0,1),animation=animation})
-                if animation=="Typing" then
-                    local pc=nearestObject(root.Position,ProgressObjects.computers,15)
-                    if pc then hackerCounts[pc]=(hackerCounts[pc] or 0)+1 end
-                end
+    local progressTrackerEnabled = TimerSettings.PC or TimerSettings.Door or TimerSettings.Exit
+    if not progressTrackerEnabled then return end
+
+    local activeObjects = {computers={}, doors={}, exits={}}
+    local computerHackers = {}
+    local activePlayerData = {}
+    for computer in pairs(ProgressObjects.computers) do computerHackers[computer] = 0 end
+
+    -- Mesmo critério do FTFX: ActionProgress ativo, personagem não ragdolled.
+    for _, localPlayer in ipairs(Players:GetPlayers()) do
+        local character = localPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not root then continue end
+        local stats = localPlayer:FindFirstChild("TempPlayerStatsModule")
+        if not stats then continue end
+        local progressVal = stats:FindFirstChild("ActionProgress")
+        local ragdollVal = stats:FindFirstChild("Ragdoll")
+        local animVal = stats:FindFirstChild("CurrentAnimation")
+        local progress = progressVal and tonumber(progressVal.Value) or 0
+        if progress == 0 or (ragdollVal and ragdollVal.Value) then continue end
+        local animation = animVal and tostring(animVal.Value) or ""
+        local position = root.Position
+        table.insert(activePlayerData, {Player=localPlayer, Progress=progress, Animation=animation, Position=position})
+        if animation == "Typing" then
+            local nearestComputer, distance = nearestObject(position, ProgressObjects.computers, 15)
+            if nearestComputer and distance and distance < 15 then
+                computerHackers[nearestComputer] = (computerHackers[nearestComputer] or 0) + 1
             end
         end
     end
-    for pc,data in pairs(ProgressObjects.computers) do data.hackerCount=hackerCounts[pc] or 0; data.playerName="" end
-    for _,data in pairs(ProgressObjects.doors) do data.playerName="" end
-    for _,data in pairs(ProgressObjects.exits) do data.playerName="" end
-    for _,entry in ipairs(playersData) do
-        local pc=entry.animation=="Typing" and nearestObject(entry.position,ProgressObjects.computers,15) or nil
-        local door=nearestObject(entry.position,ProgressObjects.doors,8)
-        local exit=nearestObject(entry.position,ProgressObjects.exits,20)
-        local function apply(object,kind)
-            if not object then return end
-            local bucket=kind=="computer" and ProgressObjects.computers or (kind=="door" and ProgressObjects.doors or ProgressObjects.exits)
-            local data=bucket[object]
-            if not data then return end
-            local now=os.clock()
-            data.lastProgress=data.progress or 0
-            data.lastUpdate=data.lastUpdate or now
-            data.progress=entry.progress
-            data.playerName=entry.player.Name
-            data.timeRemaining=estimateProgressTime(kind,entry.progress,data)
-            data.lastUpdate=now
+
+    for computer, count in pairs(computerHackers) do
+        local data = ProgressObjects.computers[computer]
+        if data then data.hackerCount = count end
+    end
+
+    for _, playerData in ipairs(activePlayerData) do
+        local localPlayer = playerData.Player
+        local progress = playerData.Progress
+        local animation = playerData.Animation
+        local position = playerData.Position
+        local nearestComputer, computerDistance = nearestObject(position, ProgressObjects.computers, 15)
+        local nearestDoor, doorDistance = nearestObject(position, ProgressObjects.doors, 8)
+        local nearestExit, exitDistance = nearestObject(position, ProgressObjects.exits, 20)
+
+        if animation == "Typing" and nearestComputer and computerDistance and computerDistance < 15 then
+            updateObjectProgress(nearestComputer, progress, localPlayer.Name, "computer")
+            activeObjects.computers[nearestComputer] = true
         end
-        if pc then apply(pc,"computer") end
-        if door then apply(door,"door") end
-        if exit then apply(exit,"exit") end
-    end
-    for door,data in pairs(ProgressObjects.doors) do
-        if data.playerName=="" then data.progress=isDoorLocked(door) and 0 or 1; data.timeRemaining=nil end
-    end
-    for exit,data in pairs(ProgressObjects.exits) do
-        if data.playerName=="" then
-            local trigger=exit:FindFirstChild("ExitDoorTrigger",true) or exit:FindFirstChild("Trigger",true)
-            data.progress=trigger and 0 or 1; data.timeRemaining=nil
+        if nearestDoor and doorDistance and doorDistance < 8 then
+            local doorData = ProgressObjects.doors[nearestDoor]
+            if doorData and progress > 0 and (doorData.progress < 1 or doorData.progress > 0) then
+                updateObjectProgress(nearestDoor, progress, localPlayer.Name, "door")
+                activeObjects.doors[nearestDoor] = true
+            end
+        end
+        if nearestExit and exitDistance and exitDistance < 20 then
+            local exitData = ProgressObjects.exits[nearestExit]
+            if exitData and progress > 0 and exitData.progress < 1 then
+                updateObjectProgress(nearestExit, progress, localPlayer.Name, "exit")
+                activeObjects.exits[nearestExit] = true
+            end
         end
     end
-    for object,data in pairs(ProgressObjects.computers) do updateProgressBillboard(object,"computer",data) end
-    for object,data in pairs(ProgressObjects.doors) do updateProgressBillboard(object,"door",data) end
-    for object,data in pairs(ProgressObjects.exits) do updateProgressBillboard(object,"exit",data) end
+
+    for computer, data in pairs(ProgressObjects.computers) do
+        if not activeObjects.computers[computer] then
+            data.playerName = ""
+            data.hackerCount = 0
+        end
+    end
+    for door, data in pairs(ProgressObjects.doors) do
+        if not activeObjects.doors[door] then
+            if data.playerName ~= "" then
+                data.playerName = ""
+                updateProgressBillboard(door, "door", data)
+            end
+            if isDoorLocked(door) and data.progress > 0 and data.progress < 1 then
+                data.progress = 0
+                data.timeRemaining = nil
+            elseif not isDoorLocked(door) then
+                data.progress = 1
+                data.timeRemaining = nil
+            end
+        end
+    end
+    for exit, data in pairs(ProgressObjects.exits) do
+        if not activeObjects.exits[exit] then
+            if data.playerName ~= "" then
+                data.playerName = ""
+                data.timeRemaining = nil
+                updateProgressBillboard(exit, "exit", data)
+            end
+            local exitOpen = isExitOpen(exit)
+            if not exitOpen and data.progress > 0 and data.progress < 1 then
+                data.progress = 0
+                data.timeRemaining = nil
+            elseif exitOpen and data.progress < 1 then
+                data.progress = 1
+                data.timeRemaining = nil
+            end
+            if data.progress >= 1 then updateProgressBillboard(exit, "exit", data) end
+        end
+    end
+
+    maintainProgressBillboards()
+    checkDoorAndExitStates()
 end
 
 local function removeBillboard(registry, plr)
