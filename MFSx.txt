@@ -984,7 +984,7 @@ local ESPConfig = {
     BeastText = Color3.fromRGB(255, 90, 90),
     FillTransparency = 0.55,
     OutlineTransparency = 0.05,
-    ShowLabels = true,
+    ShowLabels = false,
 }
 
 local overlay = Instance.new("ScreenGui")
@@ -2194,6 +2194,7 @@ end)
 -- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
     {type="page", title="Player ESP", targetPage=10},
+    {type="page", title="ESP Customization", targetPage=11},
     {type="page", title="Gadgets / Timers", targetPage=6},
     {type="page", title="Camera Views", targetPage=3},
     {type="page", title="Movement", targetPage=4},
@@ -2424,19 +2425,23 @@ addPage(13, {
 })
 
 addPage(10, {
-    {type="toggle", title="Player ESP", description="Ativa Highlight e nome dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
+    {type="label", title="ESP PLAYERS"},
+    {type="separator"},
+    {type="toggle", title="Player ESP", description="Ativa o destaque dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
     {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
     {type="toggle", title="Box ESP", description="Caixa 2D ao redor dos personagens.", callback=function(v) FeatureState.BoxESP=v end},
     {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
+    {type="separator"},
+    {type="label", title="ESP OBJECTS"},
+    {type="separator"},
     {type="toggle", title="Computer ESP", description="Destaca computadores no CurrentMap.", callback=function(v) FeatureState.PCESP=v; refreshMapESP("PC",v) end},
     {type="toggle", title="Tube ESP", description="Destaca tubos/cápsulas no CurrentMap.", callback=function(v) FeatureState.TubeESP=v; refreshMapESP("Tube",v) end},
     {type="toggle", title="Door ESP", description="Destaca portas no CurrentMap.", callback=function(v) FeatureState.DoorESP=v; refreshMapESP("Door",v) end},
     {type="toggle", title="Exit ESP", description="Destaca saídas no CurrentMap.", callback=function(v) FeatureState.ExitESP=v; refreshMapESP("Exit",v) end},
-    {type="page", title="ESP Customization", targetPage=11},
 })
 
 addPage(11, {
-    {type="toggle", title="Show Player Labels", description="Exibe ou oculta os nomes acima dos jogadores.", isOn=true, callback=function(v) ESPConfig.ShowLabels=v; refreshPlayerESP() end},
+    {type="toggle", title="Show Player Labels", description="Exibe ou oculta os nomes acima dos jogadores.", isOn=false, callback=function(v) ESPConfig.ShowLabels=v; refreshPlayerESP() end},
     {type="slider", title="Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.FillTransparency=v/100; refreshPlayerESP() end},
     {type="slider", title="Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.OutlineTransparency=v/100; refreshPlayerESP() end},
     {type="colorpicker", title="Survivor Fill", defaultColor=ESPConfig.SurvivorFill, getColor=function() return ESPConfig.SurvivorFill end, callback=function(c) ESPConfig.SurvivorFill=c; refreshPlayerESP() end},
