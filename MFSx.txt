@@ -726,6 +726,10 @@ local function loadPage(pageNumber)
     clearScroll()
 
     for index, data in ipairs(page.items) do
+        -- Registra os filhos existentes para aplicar LayoutOrder também aos controles.
+        -- Sem isso, labels/separadores com ordem explícita iam parar no fim da página.
+        local existing = {}
+        for _, child in ipairs(scroll:GetChildren()) do existing[child] = true end
         local key = tostring(pageNumber) .. ":" .. tostring(data.id or data.title or index)
         if data.type == "toggle" then
             makeToggle(key, data)
@@ -740,13 +744,16 @@ local function loadPage(pageNumber)
         elseif data.type == "page" then
             makePageItem(key, data)
         elseif data.type == "separator" then
-            local line = create("Frame", {Name="CategorySeparator", Size=UDim2.new(1,-20,0,1), Position=UDim2.fromOffset(10,0), BackgroundColor3=Theme.border, BackgroundTransparency=0.15, BorderSizePixel=0, ZIndex=54}, scroll)
+            local line = create("Frame", {Name="CategorySeparator", Size=UDim2.new(1,-20,0,1), BackgroundColor3=Theme.border, BackgroundTransparency=0.15, BorderSizePixel=0, ZIndex=54}, scroll)
             line.LayoutOrder = index
         elseif data.type == "label" then
-            local section = create("TextLabel", {Name="CategoryLabel", Size=UDim2.new(1,-20,0,24), BackgroundTransparency=1, Text=data.title or "", TextColor3=Theme.text, Font=Theme.fontBold, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, ZIndex=54}, scroll)
+            local section = create("TextLabel", {Name="CategoryLabel", Size=UDim2.new(1,-20,0,22), BackgroundTransparency=1, Text=data.title or "", TextColor3=Theme.text, Font=Theme.fontBold, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, TextYAlignment=Enum.TextYAlignment.Center, ZIndex=54}, scroll)
             section.LayoutOrder = index
         else
             warn("[XelahotUI] Tipo de componente desconhecido: " .. tostring(data.type))
+        end
+        for _, child in ipairs(scroll:GetChildren()) do
+            if not existing[child] and child:IsA("GuiObject") then child.LayoutOrder = index end
         end
     end
 
@@ -2227,39 +2234,109 @@ addPage(5, {
     {type="invoke", title="Reset ESP/Crosshair", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
 })
 
--- Configuracoes persistentes (quando o executor disponibiliza readfile/writefile).
-local CONFIG_PATH="Xelahot/FTFX_Config.json"
-local function colorToArray(c) return {math.floor(c.R*255+0.5),math.floor(c.G*255+0.5),math.floor(c.B*255+0.5)} end
-local function arrayToColor(a, fallback) if type(a)=="table" and #a>=3 then return Color3.fromRGB(math.clamp(tonumber(a[1]) or 255,0,255),math.clamp(tonumber(a[2]) or 255,0,255),math.clamp(tonumber(a[3]) or 255,0,255)) end return fallback end
+-- Gerenciador de perfis no estilo do FTFX: cada perfil tem seu proprio JSON.
+-- Requer as funcoes de arquivo fornecidas pelo executor (writefile/readfile/listfiles).
+local CONFIG_FOLDER = "FTFX/Configs"
+local function safeConfigName(name)
+    name = tostring(name or ""):gsub("[^%w%-%_ ]", ""):gsub("%s+", "_")
+    return name:sub(1, 32)
+end
+local function configPath(name) return CONFIG_FOLDER .. "/" .. safeConfigName(name) .. ".json" end
+local function ensureConfigFolder()
+    if type(makefolder) ~= "function" then return false end
+    if type(isfolder) == "function" then
+        if not isfolder("FTFX") then pcall(makefolder, "FTFX") end
+        if not isfolder(CONFIG_FOLDER) then pcall(makefolder, CONFIG_FOLDER) end
+    else
+        pcall(makefolder, "FTFX")
+        pcall(makefolder, CONFIG_FOLDER)
+    end
+    return type(isfolder) ~= "function" or isfolder(CONFIG_FOLDER)
+end
+local function colorToArray(c)
+    return {math.floor(c.R*255+0.5),math.floor(c.G*255+0.5),math.floor(c.B*255+0.5)}
+end
+local function arrayToColor(a, fallback)
+    if type(a)=="table" and #a>=3 then
+        return Color3.fromRGB(math.clamp(tonumber(a[1]) or 255,0,255),math.clamp(tonumber(a[2]) or 255,0,255),math.clamp(tonumber(a[3]) or 255,0,255))
+    end
+    return fallback
+end
 local function buildConfig()
-    local cfg={timers={},esp={},progress={}}
+    local cfg={version=2,timers={},esp={},progress={},features={},movement={},crosshair={}}
     for k,v in pairs(TimerSettings) do if type(v)=="boolean" or type(v)=="number" then cfg.timers[k]=v end end
-    for k,v in pairs(ESPConfig) do if typeof(v)=="Color3" then cfg.esp[k]=colorToArray(v) else cfg.esp[k]=v end end
+    for k,v in pairs(ESPConfig) do cfg.esp[k]=typeof(v)=="Color3" and colorToArray(v) or v end
     for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={Text=colorToArray(style.Text),Fill=colorToArray(style.Fill),Background=colorToArray(style.Background)} end
+    for k,v in pairs(FeatureState) do if type(v)=="boolean" or type(v)=="number" then cfg.features[k]=v end end
     cfg.getup={WhenToHit=GetupTimerSettings.WhenToHit,SmoothMode=GetupTimerSettings.SmoothMode,UpdateRate=GetupTimerSettings.UpdateRate}
+    cfg.movement={Speed=CurrentSpeed,Jump=CurrentJump}
+    cfg.crosshair={Size=CrosshairSize,Gap=CrosshairGap,Thickness=CrosshairThickness}
     return cfg
 end
-local function saveConfig()
-    if type(writefile)~="function" or type(makefolder)~="function" then notify("Este executor não oferece suporte a salvar arquivos."); return end
-    pcall(function() if type(isfolder)=="function" and not isfolder("Xelahot") then makefolder("Xelahot") elseif type(isfolder)~="function" then makefolder("Xelahot") end end)
-    local ok,err=pcall(function() writefile(CONFIG_PATH,HttpService:JSONEncode(buildConfig())) end)
-    notify(ok and "Configuração salva em Xelahot/FTFX_Config.json" or ("Falha ao salvar: "..tostring(err)))
+local function saveConfig(name)
+    name=safeConfigName(name)
+    if name=="" then notify("Digite um nome para o perfil."); return end
+    if type(writefile)~="function" or not ensureConfigFolder() then notify("Este executor não permite gravar arquivos."); return end
+    local ok,err=pcall(function() writefile(configPath(name),HttpService:JSONEncode(buildConfig())) end)
+    notify(ok and ("Perfil '"..name.."' salvo.") or ("Falha ao salvar: "..tostring(err)))
 end
-local function loadConfig()
-    if type(readfile)~="function" or type(isfile)~="function" or not isfile(CONFIG_PATH) then notify("Nenhuma configuração salva encontrada."); return end
-    local ok,cfg=pcall(function() return HttpService:JSONDecode(readfile(CONFIG_PATH)) end)
-    if not ok or type(cfg)~="table" then notify("Arquivo de configuração inválido."); return end
+local function listConfigs()
+    if not ensureConfigFolder() or type(listfiles)~="function" then return {} end
+    local ok,files=pcall(listfiles,CONFIG_FOLDER)
+    local names={}
+    if ok and type(files)=="table" then
+        for _,path in ipairs(files) do
+            local n=tostring(path):match("([^/\\]+)%.json$")
+            if n then table.insert(names,n) end
+        end
+    end
+    table.sort(names)
+    return names
+end
+local function loadConfig(name)
+    name=safeConfigName(name)
+    if name=="" or type(readfile)~="function" or type(isfile)~="function" or not isfile(configPath(name)) then notify("Perfil não encontrado. Confira o nome."); return end
+    local ok,cfg=pcall(function() return HttpService:JSONDecode(readfile(configPath(name))) end)
+    if not ok or type(cfg)~="table" then notify("Arquivo de perfil inválido."); return end
     for k,v in pairs(cfg.timers or {}) do if TimerSettings[k]~=nil then TimerSettings[k]=v end end
     for k,v in pairs(cfg.esp or {}) do if ESPConfig[k]~=nil then ESPConfig[k]=typeof(ESPConfig[k])=="Color3" and arrayToColor(v,ESPConfig[k]) or v end end
-    for kind,style in pairs(cfg.progress or {}) do if ProgressStyle[kind] then for k,v in pairs(style) do if ProgressStyle[kind][k] then ProgressStyle[kind][k]=arrayToColor(v,ProgressStyle[kind][k]) end end end end
+    for kind,style in pairs(cfg.progress or {}) do
+        if ProgressStyle[kind] then for k,v in pairs(style) do if ProgressStyle[kind][k] then ProgressStyle[kind][k]=arrayToColor(v,ProgressStyle[kind][k]) end end end
+    end
     for k,v in pairs(cfg.getup or {}) do if GetupTimerSettings[k]~=nil then GetupTimerSettings[k]=v end end
+    for k,v in pairs(cfg.features or {}) do if FeatureState[k]~=nil then FeatureState[k]=v end end
+    if cfg.movement then CurrentSpeed=tonumber(cfg.movement.Speed) or CurrentSpeed; CurrentJump=tonumber(cfg.movement.Jump) or CurrentJump end
+    if cfg.crosshair then CrosshairSize=tonumber(cfg.crosshair.Size) or CrosshairSize; CrosshairGap=tonumber(cfg.crosshair.Gap) or CrosshairGap; CrosshairThickness=tonumber(cfg.crosshair.Thickness) or CrosshairThickness end
     TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
-    for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do if TimerSettings[opt] then setTimerOption(opt,true) end end
-    refreshPlayerESP(); notify("Configuração carregada.")
+    for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
+    if FeatureState.SpeedEnabled or FeatureState.JumpEnabled then setMovement() end
+    if crosshairGui then crosshairGui.Visible=FeatureState.Crosshair==true; updateCrosshair() end
+    refreshPlayerESP()
+    refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP)
+    notify("Perfil '"..name.."' carregado.")
+end
+local function overwriteConfig(name)
+    name=safeConfigName(name)
+    if name=="" or type(isfile)~="function" or not isfile(configPath(name)) then notify("Selecione um perfil existente para sobrescrever."); return end
+    saveConfig(name)
+end
+local function deleteConfig(name)
+    name=safeConfigName(name)
+    if name=="" or type(isfile)~="function" or not isfile(configPath(name)) then notify("Perfil não encontrado."); return end
+    if type(delfile)~="function" then notify("Este executor não oferece suporte a excluir arquivos."); return end
+    local ok,err=pcall(delfile,configPath(name))
+    notify(ok and ("Perfil '"..name.."' excluído.") or ("Falha ao excluir: "..tostring(err)))
 end
 
 addPage(6, {
-    {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
+    {type="label", title="CONFIGURAÇÕES / PERFIS"}, {type="separator"},
+    {type="textfield", title="Nome do perfil", description="Use o mesmo nome para carregar ou sobrescrever.", defaultValue="Default"},
+    {type="invoke", title="Salvar perfil", description="Cria ou atualiza o arquivo com este nome.", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); saveConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Carregar perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); loadConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Sobrescrever perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); overwriteConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); deleteConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Atualizar lista de perfis", description="Mostra os nomes dos arquivos salvos na pasta FTFX/Configs.", callback=function() local names=listConfigs(); notify(#names>0 and ("Perfis: "..table.concat(names,", ")) or "Nenhum perfil salvo encontrado.") end},
+    {type="separator"}, {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
     {type="toggle", title="PC Progress", description="Progresso dos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
     {type="page", title="Personalizar PC Progress", targetPage=12},
     {type="toggle", title="Door Progress", description="Progresso das portas.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
@@ -2272,10 +2349,8 @@ addPage(6, {
     {type="separator"}, {type="label", title="TIMER DA FERA / PARTIDA"}, {type="separator"},
     {type="toggle", title="Runner Timer", description="Porcentagem e barra no centro inferior da tela.", callback=function(v) setTimerOption("Runner",v) end},
     {type="toggle", title="Headstart Tracker", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
-    {type="separator"}, {type="label", title="CONFIGURAÇÕES E FERRAMENTAS"}, {type="separator"},
+    {type="separator"}, {type="label", title="AJUSTES DOS TIMERS"}, {type="separator"},
     {type="page", title="Personalizações dos Timers", targetPage=9},
-    {type="invoke", title="Salvar configurações", description="Guarda cores e opções para a próxima execução.", callback=saveConfig},
-    {type="invoke", title="Carregar configurações salvas", description="Restaura as configurações gravadas.", callback=loadConfig},
     {type="invoke", title="Rescan Progress Objects", callback=scanProgressObjects},
 })
 
