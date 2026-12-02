@@ -516,69 +516,178 @@ local function makeSlider(key, data)
 end
 
 
+local activeColorPickerPopup = nil
+
 local function makeColorPicker(key, data)
     local color = data.getColor and data.getColor() or data.defaultColor or Color3.new(1,1,1)
     local h, sat, val = color:ToHSV()
     local item = itemBase("Color_" .. data.title, 38, false)
     makeLabel(item, data.title, UDim2.new(1, -62, 0, 36), UDim2.fromOffset(10, 0))
+
     local swatch = create("TextButton", {
         Name = "ColorPreview", Size = UDim2.fromOffset(24,24), Position = UDim2.new(1,-36,0,7),
         BackgroundColor3 = color, Text = "", BorderSizePixel = 0, AutoButtonColor = true, ZIndex = 58,
     }, item)
     create("UICorner", {CornerRadius=UDim.new(0,4)}, swatch)
     create("UIStroke", {Color=Theme.text, Transparency=0.25, Thickness=1}, swatch)
-    local panel = create("Frame", {
-        Name="ColorPickerPanel", Position=UDim2.fromOffset(8,40), Size=UDim2.new(1,-16,0,142),
-        BackgroundColor3=Color3.fromRGB(22,22,22), BackgroundTransparency=0.03, BorderSizePixel=0,
-        Visible=false, ZIndex=65,
-    }, item)
-    create("UICorner", {CornerRadius=UDim.new(0,5)}, panel)
-    local sv = create("TextButton", {Name="SaturationValue",Position=UDim2.fromOffset(8,8),Size=UDim2.new(1,-44,0,100),BackgroundColor3=Color3.fromHSV(h,1,1),Text="",BorderSizePixel=0,AutoButtonColor=false,ZIndex=66},panel)
-    create("UICorner",{CornerRadius=UDim.new(0,3)},sv)
-    local white = create("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=67},sv)
-    local whiteGrad=create("UIGradient",{Color=ColorSequence.new(Color3.new(1,1,1),Color3.new(1,1,1)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(1,1)})},white)
-    local black = create("Frame",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.new(0,0,0),BorderSizePixel=0,ZIndex=68},sv)
-    create("UIGradient",{Rotation=90,Color=ColorSequence.new(Color3.new(0,0,0),Color3.new(0,0,0)),Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})},black)
-    local marker=create("Frame",{Name="PickerMarker",Size=UDim2.fromOffset(8,8),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(sat,0,1-val,0),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=70},sv)
-    create("UICorner",{CornerRadius=UDim.new(1,0)},marker)
-    create("UIStroke",{Color=Color3.new(0,0,0),Thickness=1},marker)
-    local hueBar=create("TextButton",{Name="Hue",Position=UDim2.new(1,-28,0,8),Size=UDim2.fromOffset(18,100),BackgroundColor3=Color3.new(1,1,1),Text="",BorderSizePixel=0,AutoButtonColor=false,ZIndex=66},panel)
-    create("UICorner",{CornerRadius=UDim.new(0,3)},hueBar)
-    create("UIGradient",{Rotation=90,Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(255,0,0)),ColorSequenceKeypoint.new(0.17,Color3.fromRGB(255,255,0)),ColorSequenceKeypoint.new(0.33,Color3.fromRGB(0,255,0)),ColorSequenceKeypoint.new(0.5,Color3.fromRGB(0,255,255)),ColorSequenceKeypoint.new(0.67,Color3.fromRGB(0,0,255)),ColorSequenceKeypoint.new(0.83,Color3.fromRGB(255,0,255)),ColorSequenceKeypoint.new(1,Color3.fromRGB(255,0,0))})},hueBar)
-    local hueMark=create("Frame",{Name="HueMarker",Size=UDim2.new(1,0,0,3),AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.new(0.5,0,h,0),BackgroundColor3=Color3.new(1,1,1),BorderSizePixel=0,ZIndex=70},hueBar)
-    local preview=create("Frame",{Name="SelectedColor",Position=UDim2.fromOffset(8,114),Size=UDim2.new(1,-16,0,20),BackgroundColor3=color,BorderSizePixel=0,ZIndex=66},panel)
-    create("UICorner",{CornerRadius=UDim.new(0,3)},preview)
-    local function apply()
-        color=Color3.fromHSV(h,sat,val)
-        swatch.BackgroundColor3=color; preview.BackgroundColor3=color
-        sv.BackgroundColor3=Color3.fromHSV(h,1,1)
-        marker.Position=UDim2.new(sat,0,1-val,0); hueMark.Position=UDim2.new(0.5,0,h,0)
-        if data.callback then data.callback(color) end
-    end
-    local draggingSV,draggingHue=false,false
-    local function updateSV(input)
-        local x=math.clamp((input.Position.X-sv.AbsolutePosition.X)/math.max(1,sv.AbsoluteSize.X),0,1)
-        local y=math.clamp((input.Position.Y-sv.AbsolutePosition.Y)/math.max(1,sv.AbsoluteSize.Y),0,1)
-        sat=x; val=1-y; apply()
-    end
-    local function updateHue(input)
-        h=math.clamp((input.Position.Y-hueBar.AbsolutePosition.Y)/math.max(1,hueBar.AbsoluteSize.Y),0,1); apply()
-    end
-    sv.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingSV=true; updateSV(input) end end)
-    hueBar.InputBegan:Connect(function(input) if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingHue=true; updateHue(input) end end)
-    UserInputService.InputChanged:Connect(function(input)
-        if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch then
-            if draggingSV then updateSV(input) elseif draggingHue then updateHue(input) end
+
+    local popup
+    local function closePopup()
+        if popup then
+            popup:Destroy()
+            popup = nil
         end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingSV=false; draggingHue=false end
-    end)
-    swatch.Activated:Connect(function()
-        panel.Visible=not panel.Visible
-        item.Size=UDim2.new(1,0,0,panel.Visible and 190 or 38)
-    end)
-    State.MenuItems[key]={type="color",getValue=function() return color end,setValue=function(c) color=c; h,sat,val=c:ToHSV(); apply() end}
+        if activeColorPickerPopup == closePopup then
+            activeColorPickerPopup = nil
+        end
+    end
+
+    local function openPopup()
+        if activeColorPickerPopup then
+            activeColorPickerPopup()
+        end
+
+        popup = create("Frame", {
+            Name="StandaloneColorPicker", AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.fromScale(0.5,0.5), Size=UDim2.fromOffset(286,218),
+            BackgroundColor3=Theme.bg, BackgroundTransparency=0.04,
+            BorderSizePixel=0, Active=true, ZIndex=200,
+        }, screenGui)
+        activeColorPickerPopup = closePopup
+        create("UICorner", {CornerRadius=UDim.new(0,6)}, popup)
+        create("UIStroke", {Color=Theme.border, Thickness=Theme.borderSize}, popup)
+
+        local top = create("Frame", {
+            Name="PickerHeader", Size=UDim2.new(1,0,0,36),
+            BackgroundColor3=Color3.fromRGB(18,18,18), BackgroundTransparency=0.05,
+            BorderSizePixel=0, Active=true, ZIndex=201,
+        }, popup)
+        create("UICorner", {CornerRadius=UDim.new(0,5)}, top)
+        create("TextLabel", {
+            Name="PickerTitle", Size=UDim2.new(1,-48,1,0), Position=UDim2.fromOffset(12,0),
+            BackgroundTransparency=1, Text=data.title or "Color Picker", TextColor3=Theme.text,
+            Font=Theme.fontBold, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, ZIndex=202,
+        }, top)
+        local close = create("TextButton", {
+            Name="Close", Size=UDim2.fromOffset(28,28), Position=UDim2.new(1,-32,0,4),
+            BackgroundColor3=Color3.fromRGB(65,25,25), Text="×", TextColor3=Theme.text,
+            Font=Theme.fontBold, TextSize=22, BorderSizePixel=0, AutoButtonColor=true, ZIndex=203,
+        }, top)
+        create("UICorner", {CornerRadius=UDim.new(0,4)}, close)
+        close.Activated:Connect(closePopup)
+
+        local sv = create("TextButton", {
+            Name="SaturationValue", Position=UDim2.fromOffset(12,48),
+            Size=UDim2.fromOffset(218,128), BackgroundColor3=Color3.fromHSV(h,1,1),
+            Text="", BorderSizePixel=0, AutoButtonColor=false, ZIndex=202,
+        }, popup)
+        create("UICorner", {CornerRadius=UDim.new(0,3)}, sv)
+        local white = create("Frame", {Size=UDim2.fromScale(1,1), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=203}, sv)
+        create("UIGradient", {Color=ColorSequence.new(Color3.new(1,1,1),Color3.new(1,1,1)), Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,0),NumberSequenceKeypoint.new(1,1)})}, white)
+        local black = create("Frame", {Size=UDim2.fromScale(1,1), BackgroundColor3=Color3.new(0,0,0), BorderSizePixel=0, ZIndex=204}, sv)
+        create("UIGradient", {Rotation=90, Color=ColorSequence.new(Color3.new(0,0,0),Color3.new(0,0,0)), Transparency=NumberSequence.new({NumberSequenceKeypoint.new(0,1),NumberSequenceKeypoint.new(1,0)})}, black)
+        local marker = create("Frame", {
+            Name="PickerMarker", Size=UDim2.fromOffset(9,9), AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.new(sat,0,1-val,0), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=207,
+        }, sv)
+        create("UICorner", {CornerRadius=UDim.new(1,0)}, marker)
+        create("UIStroke", {Color=Color3.new(0,0,0), Thickness=1}, marker)
+
+        local hueBar = create("TextButton", {
+            Name="Hue", Position=UDim2.fromOffset(240,48), Size=UDim2.fromOffset(30,128),
+            BackgroundColor3=Color3.new(1,1,1), Text="", BorderSizePixel=0, AutoButtonColor=false, ZIndex=202,
+        }, popup)
+        create("UICorner", {CornerRadius=UDim.new(0,3)}, hueBar)
+        create("UIGradient", {Rotation=90, Color=ColorSequence.new({
+            ColorSequenceKeypoint.new(0,Color3.fromRGB(255,0,0)), ColorSequenceKeypoint.new(0.17,Color3.fromRGB(255,255,0)),
+            ColorSequenceKeypoint.new(0.33,Color3.fromRGB(0,255,0)), ColorSequenceKeypoint.new(0.5,Color3.fromRGB(0,255,255)),
+            ColorSequenceKeypoint.new(0.67,Color3.fromRGB(0,0,255)), ColorSequenceKeypoint.new(0.83,Color3.fromRGB(255,0,255)),
+            ColorSequenceKeypoint.new(1,Color3.fromRGB(255,0,0)),
+        })}, hueBar)
+        local hueMark = create("Frame", {
+            Name="HueMarker", Size=UDim2.new(1,0,0,3), AnchorPoint=Vector2.new(0.5,0.5),
+            Position=UDim2.new(0.5,0,h,0), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, ZIndex=207,
+        }, hueBar)
+        local preview = create("Frame", {
+            Name="SelectedColor", Position=UDim2.fromOffset(12,186), Size=UDim2.new(1,-24,0,20),
+            BackgroundColor3=color, BorderSizePixel=0, ZIndex=202,
+        }, popup)
+        create("UICorner", {CornerRadius=UDim.new(0,3)}, preview)
+
+        local function apply()
+            color = Color3.fromHSV(h,sat,val)
+            swatch.BackgroundColor3 = color
+            preview.BackgroundColor3 = color
+            sv.BackgroundColor3 = Color3.fromHSV(h,1,1)
+            marker.Position = UDim2.new(sat,0,1-val,0)
+            hueMark.Position = UDim2.new(0.5,0,h,0)
+            if data.callback then data.callback(color) end
+        end
+        local draggingSV, draggingHue = false, false
+        local function updateSV(input)
+            sat = math.clamp((input.Position.X-sv.AbsolutePosition.X)/math.max(1,sv.AbsoluteSize.X),0,1)
+            val = 1-math.clamp((input.Position.Y-sv.AbsolutePosition.Y)/math.max(1,sv.AbsoluteSize.Y),0,1)
+            apply()
+        end
+        local function updateHue(input)
+            h = math.clamp((input.Position.Y-hueBar.AbsolutePosition.Y)/math.max(1,hueBar.AbsoluteSize.Y),0,1)
+            apply()
+        end
+        sv.InputBegan:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                draggingSV=true; updateSV(input)
+            end
+        end)
+        hueBar.InputBegan:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                draggingHue=true; updateHue(input)
+            end
+        end)
+        local changedConn = UserInputService.InputChanged:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch then
+                if draggingSV then updateSV(input) elseif draggingHue then updateHue(input) end
+            end
+        end)
+        local endedConn = UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                draggingSV=false; draggingHue=false
+            end
+        end)
+        popup.Destroying:Connect(function()
+            changedConn:Disconnect()
+            endedConn:Disconnect()
+        end)
+
+        -- Permite arrastar a janela pela barra superior, mantendo-a independente do menu.
+        local draggingWindow, dragStart, startPosition = false, nil, nil
+        top.InputBegan:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+                draggingWindow=true; dragStart=input.Position; startPosition=popup.Position
+            end
+        end)
+        local windowChangedConn = UserInputService.InputChanged:Connect(function(input)
+            if draggingWindow and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+                local delta=input.Position-dragStart
+                popup.Position=UDim2.new(startPosition.X.Scale,startPosition.X.Offset+delta.X,startPosition.Y.Scale,startPosition.Y.Offset+delta.Y)
+            end
+        end)
+        local windowEndedConn = UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingWindow=false end
+        end)
+        popup.Destroying:Connect(function()
+            windowChangedConn:Disconnect()
+            windowEndedConn:Disconnect()
+        end)
+    end
+
+    swatch.Activated:Connect(openPopup)
+    State.MenuItems[key]={
+        type="color", getValue=function() return color end,
+        setValue=function(c)
+            color=c; h,sat,val=c:ToHSV(); swatch.BackgroundColor3=color
+            if data.callback then data.callback(color) end
+        end,
+    }
 end
 
 local function makeTextfield(key, data)
@@ -985,7 +1094,8 @@ local ESPConfig = {
     FillTransparency = 0.55,
     OutlineTransparency = 0.05,
     ShowLabels = false,
-    BoxOutline = Color3.fromRGB(90, 255, 120),
+    BoxSurvivorOutline = Color3.fromRGB(90, 255, 120),
+    BoxBeastOutline = Color3.fromRGB(255, 70, 70),
 }
 local BoxHighlights = {}
 
@@ -1077,37 +1187,72 @@ local function refreshPlayerESP()
     end
 end
 
+local function getDoorLeafParts(doorModel)
+    -- Os objetos reais do FTFX são Models chamados SingleDoor/DoubleDoor.
+    -- O Highlight é aplicado às folhas (BaseParts), nunca ao Model completo,
+    -- para não contornar batentes, trigger, fechadura ou ferragens.
+    local candidates = {}
+    local trigger = doorModel:FindFirstChild("DoorTrigger")
+    local excluded = {"frame", "jamb", "hinge", "handle", "lock", "knob", "trigger", "sign", "bolt", "plate", "screw"}
+    for _, part in ipairs(doorModel:GetDescendants()) do
+        if part:IsA("BasePart") and (not trigger or not part:IsDescendantOf(trigger)) then
+            local name = string.lower(part.Name)
+            local skip = false
+            for _, word in ipairs(excluded) do
+                if string.find(name, word, 1, true) then skip = true break end
+            end
+            if not skip then
+                local size = part.Size
+                local height = size.Y
+                local width = math.max(size.X, size.Z)
+                local thickness = math.min(size.X, size.Z)
+                -- Folha costuma ser uma peça alta e larga, porém relativamente fina.
+                if height >= 2 and width >= 0.8 and thickness > 0 and width / thickness >= 1.35 then
+                    local exactName = name == "door" or name == "doorpart" or name == "door_panel" or name == "doorpanel" or name == "leaf"
+                    table.insert(candidates, {part=part, score=(size.X * size.Y * size.Z), exact=exactName})
+                end
+            end
+        end
+    end
+    table.sort(candidates, function(a, b)
+        if a.exact ~= b.exact then return a.exact end
+        return a.score > b.score
+    end)
+    local wanted = string.lower(doorModel.Name) == "doubledoor" and 2 or 1
+    local result = {}
+    for i = 1, math.min(wanted, #candidates) do
+        table.insert(result, candidates[i].part)
+    end
+    return result
+end
+
 local function findMapObjects(kind)
     local map = getCurrentMap()
     if not map then return {} end
     local patterns = {
         PC = {"computer", "pc"}, Tube = {"freeze", "tube", "pod"},
-        Door = {"door"}, Exit = {"exit"},
+        Exit = {"exit"},
     }
     local found = {}
+    if kind == "Door" then
+        -- Mesma identificação usada pelo FTFX: somente SingleDoor/DoubleDoor
+        -- que são filhos diretos do mapa; destaca apenas a(s) folha(s) da porta.
+        for _, object in ipairs(map:GetChildren()) do
+            if object:IsA("Model") and (object.Name == "SingleDoor" or object.Name == "DoubleDoor") then
+                for _, leaf in ipairs(getDoorLeafParts(object)) do
+                    table.insert(found, leaf)
+                end
+            end
+        end
+        return found
+    end
     for _, object in ipairs(map:GetDescendants()) do
         local lower = string.lower(object.Name)
         local matches = false
         for _, pattern in ipairs(patterns[kind] or {}) do
             if string.find(lower, pattern, 1, true) then matches = true break end
         end
-        if kind == "Door" then
-            -- Door ESP deve marcar somente a folha da porta, nunca o Model inteiro,
-            -- batentes, fechaduras, maçanetas, dobradiças ou molduras.
-            local accessory = string.find(lower, "frame", 1, true)
-                or string.find(lower, "jamb", 1, true)
-                or string.find(lower, "hinge", 1, true)
-                or string.find(lower, "handle", 1, true)
-                or string.find(lower, "lock", 1, true)
-                or string.find(lower, "knob", 1, true)
-                or string.find(lower, "trim", 1, true)
-            local doorLeafName = lower == "door" or lower == "doorpart"
-                or lower == "door_leaf" or lower == "doorleaf"
-                or lower == "door panel" or lower == "doorpanel"
-            if object:IsA("BasePart") and not accessory and (matches or doorLeafName) then
-                table.insert(found, object)
-            end
-        elseif matches and (object:IsA("Model") or object:IsA("BasePart")) then
+        if matches and (object:IsA("Model") or object:IsA("BasePart")) then
             table.insert(found, object)
         end
     end
@@ -1231,7 +1376,8 @@ local function renderPlayerOverlays()
                         boxHighlight.Parent = Workspace
                         BoxHighlights[plr] = boxHighlight
                     end
-                    boxHighlight.OutlineColor = ESPConfig.BoxOutline
+                    local isBeast = character:FindFirstChild("BeastPowers") ~= nil
+                    boxHighlight.OutlineColor = isBeast and ESPConfig.BoxBeastOutline or ESPConfig.BoxSurvivorOutline
                     boxHighlight.Enabled = true
                     for _, line in ipairs(record.box) do line.Visible = false end
                 else
@@ -2491,7 +2637,10 @@ addPage(11, {
     {type="colorpicker", title="Survivor Outline", defaultColor=ESPConfig.SurvivorOutline, getColor=function() return ESPConfig.SurvivorOutline end, callback=function(c) ESPConfig.SurvivorOutline=c; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Fill", defaultColor=ESPConfig.BeastFill, getColor=function() return ESPConfig.BeastFill end, callback=function(c) ESPConfig.BeastFill=c; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Outline", defaultColor=ESPConfig.BeastOutline, getColor=function() return ESPConfig.BeastOutline end, callback=function(c) ESPConfig.BeastOutline=c; refreshPlayerESP() end},
-    {type="colorpicker", title="Box ESP Outline", defaultColor=ESPConfig.BoxOutline, getColor=function() return ESPConfig.BoxOutline end, callback=function(c) ESPConfig.BoxOutline=c; for _, h in pairs(BoxHighlights) do if h and h.Parent then h.OutlineColor=c end end end},
+    {type="separator"},
+    {type="label", title="BOX ESP COLORS"},
+    {type="colorpicker", title="Box Survivor Outline", defaultColor=ESPConfig.BoxSurvivorOutline, getColor=function() return ESPConfig.BoxSurvivorOutline end, callback=function(c) ESPConfig.BoxSurvivorOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and not plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
+    {type="colorpicker", title="Box Beast Outline", defaultColor=ESPConfig.BoxBeastOutline, getColor=function() return ESPConfig.BoxBeastOutline end, callback=function(c) ESPConfig.BoxBeastOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
