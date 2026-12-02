@@ -1194,42 +1194,13 @@ local function refreshPlayerESP()
 end
 
 local function getDoorLeafParts(doorModel)
-    -- Os objetos reais do FTFX são Models chamados SingleDoor/DoubleDoor.
-    -- O Highlight é aplicado às folhas (BaseParts), nunca ao Model completo,
-    -- para não contornar batentes, trigger, fechadura ou ferragens.
-    local candidates = {}
-    local trigger = doorModel:FindFirstChild("DoorTrigger")
-    local excluded = {"frame", "jamb", "hinge", "handle", "lock", "knob", "trigger", "sign", "bolt", "plate", "screw"}
-    for _, part in ipairs(doorModel:GetDescendants()) do
-        if part:IsA("BasePart") and (not trigger or not part:IsDescendantOf(trigger)) then
-            local name = string.lower(part.Name)
-            local skip = false
-            for _, word in ipairs(excluded) do
-                if string.find(name, word, 1, true) then skip = true break end
-            end
-            if not skip then
-                local size = part.Size
-                local height = size.Y
-                local width = math.max(size.X, size.Z)
-                local thickness = math.min(size.X, size.Z)
-                -- Folha costuma ser uma peça alta e larga, porém relativamente fina.
-                if height >= 2 and width >= 0.8 and thickness > 0 and width / thickness >= 1.35 then
-                    local exactName = name == "door" or name == "doorpart" or name == "door_panel" or name == "doorpanel" or name == "leaf"
-                    table.insert(candidates, {part=part, score=(size.X * size.Y * size.Z), exact=exactName})
-                end
-            end
-        end
+    -- Mantido como helper por compatibilidade: agora retorna o Model inteiro.
+    -- Assim o Highlight usa o centro e os limites reais da porta, sem depender
+    -- de qual folha/peça foi escolhida em cada variante do mapa.
+    if doorModel and doorModel:IsA("Model") and #doorModel:GetDescendants() > 0 then
+        return {doorModel}
     end
-    table.sort(candidates, function(a, b)
-        if a.exact ~= b.exact then return a.exact end
-        return a.score > b.score
-    end)
-    local wanted = string.lower(doorModel.Name) == "doubledoor" and 2 or 1
-    local result = {}
-    for i = 1, math.min(wanted, #candidates) do
-        table.insert(result, candidates[i].part)
-    end
-    return result
+    return {}
 end
 
 local function findMapObjects(kind)
@@ -1382,23 +1353,40 @@ local function renderPlayerOverlays()
                 else record.tracer.Visible = false end
 
                 if FeatureState.BoxESP then
-                    -- Silhueta real do personagem (chams), em vez de retângulo 2D.
-                    local boxHighlight = BoxHighlights[plr]
-                    if not boxHighlight or boxHighlight.Adornee ~= character or not boxHighlight.Parent then
-                        if boxHighlight then boxHighlight:Destroy() end
-                        boxHighlight = Instance.new("Highlight")
-                        boxHighlight.Name = "XelahotBoxSilhouette"
-                        boxHighlight.Adornee = character
-                        boxHighlight.FillTransparency = 1
-                        boxHighlight.OutlineTransparency = 0
-                        boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                        boxHighlight.Parent = Workspace
-                        BoxHighlights[plr] = boxHighlight
-                    end
+                    -- Caixa 2D na ScreenGui: fica acima dos Highlights 3D do mapa
+                    -- e continua visível mesmo quando o jogador está atrás da porta.
                     local isBeast = character:FindFirstChild("BeastPowers") ~= nil
-                    boxHighlight.OutlineColor = isBeast and ESPConfig.BoxBeastOutline or ESPConfig.BoxSurvivorOutline
-                    boxHighlight.Enabled = true
-                    for _, line in ipairs(record.box) do line.Visible = false end
+                    local boxColor = isBeast and ESPConfig.BoxBeastOutline or ESPConfig.BoxSurvivorOutline
+                    local ok, boxCFrame, boxSize = pcall(function() return character:GetBoundingBox() end)
+                    local projected = {}
+                    if ok and boxCFrame and boxSize then
+                        local half = boxSize * 0.5
+                        local corners = {
+                            Vector3.new(-half.X,-half.Y,-half.Z), Vector3.new(half.X,-half.Y,-half.Z),
+                            Vector3.new(half.X,half.Y,-half.Z), Vector3.new(-half.X,half.Y,-half.Z),
+                            Vector3.new(-half.X,-half.Y,half.Z), Vector3.new(half.X,-half.Y,half.Z),
+                            Vector3.new(half.X,half.Y,half.Z), Vector3.new(-half.X,half.Y,half.Z),
+                        }
+                        for i, offset in ipairs(corners) do
+                            projected[i] = project(boxCFrame:PointToWorldSpace(offset))
+                        end
+                    end
+                    local edges = {{1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5}}
+                    local allVisible = #projected == 8
+                    if allVisible then
+                        for _, edge in ipairs(edges) do
+                            if not projected[edge[1]] or not projected[edge[2]] then allVisible = false break end
+                        end
+                    end
+                    if allVisible then
+                        for i, edge in ipairs(edges) do
+                            setLine(record.box[i], projected[edge[1]], projected[edge[2]], boxColor, 2)
+                        end
+                    else
+                        for _, line in ipairs(record.box) do line.Visible = false end
+                    end
+                    local oldHighlight = BoxHighlights[plr]
+                    if oldHighlight then oldHighlight:Destroy(); BoxHighlights[plr] = nil end
                 else
                     local boxHighlight = BoxHighlights[plr]
                     if boxHighlight then boxHighlight:Destroy(); BoxHighlights[plr] = nil end
