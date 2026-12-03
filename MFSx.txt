@@ -17,7 +17,7 @@ end
 local playerGui = player:WaitForChild("PlayerGui")
 
 -- Evita duplicar a interface se o script for executado novamente.
-local previous = playerGui:FindFirstChild("XelahotUI")
+local previous = playerGui:FindFirstChild("WessHUI")
 if previous then
     previous:Destroy()
 end
@@ -70,7 +70,7 @@ local function create(className, properties, parent)
 end
 
 local screenGui = create("ScreenGui", {
-    Name = "XelahotUI",
+    Name = "WessHUI",
     ResetOnSpawn = false,
     IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -101,8 +101,8 @@ local menuButton = create("TextButton", {
     Name = "MenuButton",
     Size = UDim2.fromOffset(Theme.menuButtonSize, Theme.menuButtonSize),
     Position = UDim2.new(1, -80, 0, 30),
-    BackgroundColor3 = Color3.fromRGB(0, 160, 0),
-    BackgroundTransparency = 0.1,
+    BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+    BackgroundTransparency = 1,
     Text = "",
     AutoButtonColor = false,
     BorderSizePixel = 0,
@@ -111,23 +111,27 @@ local menuButton = create("TextButton", {
 }, screenGui)
 
 create("UICorner", {CornerRadius = UDim.new(1, 0)}, menuButton)
-create("UIStroke", {Color = Theme.border, Thickness = 2}, menuButton)
-
+-- O botao flutuante fica sem aro/fundo verde. O icone alterna entre menu e fechar.
+local menuButtonIcon
 if hasIcon(Icons.menuButton) then
-    create("ImageLabel", {
+    menuButtonIcon = create("ImageLabel", {
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         Image = Icons.menuButton,
+        ImageTransparency = 0.25,
         ZIndex = 101,
     }, menuButton)
 else
-    create("TextLabel", {
+    menuButtonIcon = create("TextLabel", {
+        Name = "MenuToggleIcon",
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
-        Text = "≡",
+        Text = "⋮",
         TextColor3 = Theme.text,
+        TextTransparency = 0.25,
+        TextStrokeTransparency = 1,
         Font = Theme.fontBold,
-        TextSize = 26,
+        TextSize = 30,
         ZIndex = 101,
     }, menuButton)
 end
@@ -893,6 +897,11 @@ local function openMenu()
         return
     end
     isOpen = true
+    if menuButtonIcon:IsA("TextLabel") then
+        menuButtonIcon.Text = "×"
+    elseif menuButtonIcon:IsA("ImageLabel") then
+        menuButtonIcon.Image = Icons.close ~= "" and Icons.close or Icons.menuButton
+    end
     if menuTween then
         menuTween:Cancel()
     end
@@ -909,6 +918,11 @@ local function closeMenu()
         return
     end
     isOpen = false
+    if menuButtonIcon:IsA("TextLabel") then
+        menuButtonIcon.Text = "⋮"
+    elseif menuButtonIcon:IsA("ImageLabel") then
+        menuButtonIcon.Image = Icons.menuButton
+    end
     if menuTween then
         menuTween:Cancel()
     end
@@ -1097,25 +1111,31 @@ local ESPConfig = {
     BeastOutline = Color3.fromRGB(255,255,255),
     SurvivorText = Color3.fromRGB(100, 255, 130),
     BeastText = Color3.fromRGB(255, 90, 90),
-    FillTransparency = 0.55,
-    OutlineTransparency = 0.05,
+    SurvivorFillTransparency = 0.55,
+    SurvivorOutlineTransparency = 0.05,
+    BeastFillTransparency = 0.55,
+    BeastOutlineTransparency = 0.05,
     ShowLabels = false,
     BoxSurvivorOutline = Color3.fromRGB(90, 255, 120),
     BoxBeastOutline = Color3.fromRGB(255, 70, 70),
+    BoxSurvivorOutlineTransparency = 0,
+    BoxBeastOutlineTransparency = 0,
     DoorFill = Color3.fromRGB(255, 190, 40),
     DoorOutline = Color3.fromRGB(255, 255, 255),
+    DoorFillTransparency = 0.82,
+    DoorOutlineTransparency = 0.12,
 }
 local BoxHighlights = {}
 
 local overlay = Instance.new("ScreenGui")
-overlay.Name = "XelahotFeatureOverlay"
+overlay.Name = "WessHFeatureOverlay"
 overlay.ResetOnSpawn = false
 overlay.IgnoreGuiInset = true
 overlay.DisplayOrder = 1000
 overlay.Parent = playerGui
 
 local function notify(message)
-    warn("[Xelahot] " .. tostring(message))
+    warn("[WessH] " .. tostring(message))
 end
 
 local function getCharacter(plr)
@@ -1157,17 +1177,17 @@ local function addPlayerESP(plr)
 
     local isBeast = character:FindFirstChild("BeastPowers") ~= nil
     local highlight = Instance.new("Highlight")
-    highlight.Name = "XelahotPlayerHighlight"
+    highlight.Name = "WessHPlayerHighlight"
     highlight.Adornee = character
     highlight.FillColor = isBeast and ESPConfig.BeastFill or ESPConfig.SurvivorFill
     highlight.OutlineColor = isBeast and ESPConfig.BeastOutline or ESPConfig.SurvivorOutline
-    highlight.FillTransparency = ESPConfig.FillTransparency
-    highlight.OutlineTransparency = ESPConfig.OutlineTransparency
+    highlight.FillTransparency = isBeast and ESPConfig.BeastFillTransparency or ESPConfig.SurvivorFillTransparency
+    highlight.OutlineTransparency = isBeast and ESPConfig.BeastOutlineTransparency or ESPConfig.SurvivorOutlineTransparency
     highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
     highlight.Parent = Workspace
 
     local billboard = Instance.new("BillboardGui")
-    billboard.Name = "XelahotPlayerLabel"
+    billboard.Name = "WessHPlayerLabel"
     billboard.Adornee = character:FindFirstChild("Head") or getRoot(plr)
     billboard.Size = UDim2.fromOffset(180, 32)
     billboard.StudsOffset = Vector3.new(0, 2.6, 0)
@@ -1242,7 +1262,7 @@ end
 
 local function clearMapHighlights(kind)
     for object, highlight in pairs(MapHighlights) do
-        if not kind or highlight:GetAttribute("XelahotKind") == kind then
+        if not kind or highlight:GetAttribute("WessHKind") == kind then
             if highlight and highlight.Parent then highlight:Destroy() end
             MapHighlights[object] = nil
         end
@@ -1260,7 +1280,7 @@ local function refreshMapESP(kind, enabled)
     local present = {}
     for _, object in ipairs(currentObjects) do present[object] = true end
     for object, highlight in pairs(MapHighlights) do
-        if highlight and highlight:GetAttribute("XelahotKind") == kind then
+        if highlight and highlight:GetAttribute("WessHKind") == kind then
             if not object or not object.Parent or not present[object] then
                 highlight:Destroy()
                 MapHighlights[object] = nil
@@ -1270,13 +1290,14 @@ local function refreshMapESP(kind, enabled)
     for _, object in ipairs(currentObjects) do
         if not MapHighlights[object] then
             local highlight = Instance.new("Highlight")
-            highlight.Name = "Xelahot" .. kind .. "Highlight"
+            highlight.Name = "WessH" .. kind .. "Highlight"
             highlight.Adornee = object
             highlight.FillColor = colors[kind]
             highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
-            highlight.FillTransparency = 0.55
+            highlight.FillTransparency = kind == "Door" and ESPConfig.DoorFillTransparency or 0.55
+            highlight.OutlineTransparency = kind == "Door" and ESPConfig.DoorOutlineTransparency or 0
             highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            highlight:SetAttribute("XelahotKind", kind)
+            highlight:SetAttribute("WessHKind", kind)
             highlight.Parent = Workspace
             MapHighlights[object] = highlight
         else
@@ -1284,6 +1305,8 @@ local function refreshMapESP(kind, enabled)
             if kind == "Door" and existing then
                 existing.FillColor = ESPConfig.DoorFill
                 existing.OutlineColor = ESPConfig.DoorOutline
+                existing.FillTransparency = ESPConfig.DoorFillTransparency
+                existing.OutlineTransparency = ESPConfig.DoorOutlineTransparency
             end
         end
     end
@@ -1374,19 +1397,18 @@ local function renderPlayerOverlays()
                         boxHighlight = Instance.new("Highlight")
                         boxHighlight.Name = "WessHBoxPlayerOutline"
                         boxHighlight.Adornee = character
-                        -- Chams: preenchimento translúcido para destacar o corpo
-                        -- mesmo quando uma porta/parede estiver na frente.
+                        -- Box ESP somente outline: sem chams/fill.
                         boxHighlight.FillColor = boxColor
-                        boxHighlight.FillTransparency = 0.78
-                        boxHighlight.OutlineTransparency = 0
+                        boxHighlight.FillTransparency = 1
+                        boxHighlight.OutlineTransparency = isBeast and ESPConfig.BoxBeastOutlineTransparency or ESPConfig.BoxSurvivorOutlineTransparency
                         boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                         boxHighlight.Parent = Workspace
                         BoxHighlights[plr] = boxHighlight
                     end
                     boxHighlight.OutlineColor = boxColor
                     boxHighlight.FillColor = boxColor
-                    boxHighlight.FillTransparency = 0.78
-                    boxHighlight.OutlineTransparency = 0
+                    boxHighlight.FillTransparency = 1
+                    boxHighlight.OutlineTransparency = isBeast and ESPConfig.BoxBeastOutlineTransparency or ESPConfig.BoxSurvivorOutlineTransparency
                     boxHighlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 else
                     local boxHighlight = BoxHighlights[plr]
@@ -2650,20 +2672,26 @@ addPage(10, {
 
 addPage(11, {
     {type="toggle", title="Show Player Labels", description="Exibe ou oculta os nomes acima dos jogadores.", isOn=false, callback=function(v) ESPConfig.ShowLabels=v; refreshPlayerESP() end},
-    {type="slider", title="Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.FillTransparency=v/100; refreshPlayerESP() end},
-    {type="slider", title="Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.OutlineTransparency=v/100; refreshPlayerESP() end},
+    {type="slider", title="Survivor Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.SurvivorFillTransparency=v/100; refreshPlayerESP() end},
+    {type="slider", title="Survivor Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.SurvivorOutlineTransparency=v/100; refreshPlayerESP() end},
     {type="colorpicker", title="Survivor Fill", defaultColor=ESPConfig.SurvivorFill, getColor=function() return ESPConfig.SurvivorFill end, callback=function(c) ESPConfig.SurvivorFill=c; refreshPlayerESP() end},
     {type="colorpicker", title="Survivor Outline", defaultColor=ESPConfig.SurvivorOutline, getColor=function() return ESPConfig.SurvivorOutline end, callback=function(c) ESPConfig.SurvivorOutline=c; refreshPlayerESP() end},
+    {type="slider", title="Beast Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.BeastFillTransparency=v/100; refreshPlayerESP() end},
+    {type="slider", title="Beast Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.BeastOutlineTransparency=v/100; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Fill", defaultColor=ESPConfig.BeastFill, getColor=function() return ESPConfig.BeastFill end, callback=function(c) ESPConfig.BeastFill=c; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Outline", defaultColor=ESPConfig.BeastOutline, getColor=function() return ESPConfig.BeastOutline end, callback=function(c) ESPConfig.BeastOutline=c; refreshPlayerESP() end},
     {type="separator"},
     {type="label", title="BOX ESP COLORS"},
     {type="colorpicker", title="Box Survivor Outline", defaultColor=ESPConfig.BoxSurvivorOutline, getColor=function() return ESPConfig.BoxSurvivorOutline end, callback=function(c) ESPConfig.BoxSurvivorOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and not plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
+    {type="slider", title="Box Survivor Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.BoxSurvivorOutlineTransparency=v/100; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and not plr.Character:FindFirstChild("BeastPowers") then h.OutlineTransparency=v/100 end end end},
     {type="colorpicker", title="Box Beast Outline", defaultColor=ESPConfig.BoxBeastOutline, getColor=function() return ESPConfig.BoxBeastOutline end, callback=function(c) ESPConfig.BoxBeastOutline=c; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineColor=c end end end},
+    {type="slider", title="Box Beast Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.BoxBeastOutlineTransparency=v/100; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="DOOR ESP COLORS"},
-    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("XelahotKind")=="Door" then h.FillColor=c end end end},
-    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("XelahotKind")=="Door" then h.OutlineColor=c end end end},
+    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.FillColor=c end end end},
+    {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
+    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.OutlineColor=c end end end},
+    {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
@@ -2687,7 +2715,7 @@ if mapValue and mapValue:IsA("ObjectValue") then
     end)
 end
 
-print("[Xelahot] Port FTFX carregado; Kill Aura omitido.")
+print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
 loadPage(1)
