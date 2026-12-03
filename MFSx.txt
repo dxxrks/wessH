@@ -2600,6 +2600,134 @@ local function deleteConfig(name)
     notify(ok and ("Perfil '"..name.."' excluído.") or ("Falha ao excluir: "..tostring(err)))
 end
 
+local selectedProfile = nil
+local function openProfileListPopup()
+    if activeColorPickerPopup then activeColorPickerPopup() end
+
+    local popup
+    local function closePopup()
+        if popup then popup:Destroy(); popup=nil end
+        if activeColorPickerPopup == closePopup then activeColorPickerPopup=nil end
+    end
+
+    popup=create("Frame", {
+        Name="StandaloneProfileList", AnchorPoint=Vector2.new(0.5,0.5),
+        Position=UDim2.fromScale(0.5,0.5), Size=UDim2.fromOffset(310,310),
+        BackgroundColor3=Theme.bg, BackgroundTransparency=0.04,
+        BorderSizePixel=0, Active=true, ZIndex=200,
+    }, screenGui)
+    activeColorPickerPopup=closePopup
+    create("UICorner", {CornerRadius=UDim.new(0,6)}, popup)
+    registerInnerRgb(create("UIStroke", {Color=Theme.border, Thickness=Theme.borderSize, Transparency=0.12}, popup), "Color")
+
+    local top=create("Frame", {
+        Name="ProfileHeader", Size=UDim2.new(1,0,0,36),
+        BackgroundColor3=Color3.fromRGB(18,18,18), BackgroundTransparency=0.05,
+        BorderSizePixel=0, Active=true, ZIndex=201,
+    }, popup)
+    create("UICorner", {CornerRadius=UDim.new(0,5)}, top)
+    create("TextLabel", {
+        Name="ProfileTitle", Size=UDim2.new(1,-48,1,0), Position=UDim2.fromOffset(12,0),
+        BackgroundTransparency=1, Text="Lista de Perfis", TextColor3=Theme.text,
+        Font=Theme.fontBold, TextSize=14, TextXAlignment=Enum.TextXAlignment.Left, ZIndex=202,
+    }, top)
+    local close=create("TextButton", {
+        Name="Close", Size=UDim2.fromOffset(28,28), Position=UDim2.new(1,-32,0,4),
+        BackgroundColor3=Color3.fromRGB(65,25,25), Text="×", TextColor3=Theme.text,
+        Font=Theme.fontBold, TextSize=22, BorderSizePixel=0, AutoButtonColor=true, ZIndex=203,
+    }, top)
+    create("UICorner", {CornerRadius=UDim.new(0,4)}, close)
+    close.Activated:Connect(closePopup)
+
+    local hint=create("TextLabel", {
+        Name="ProfileHint", Position=UDim2.fromOffset(12,42), Size=UDim2.new(1,-24,0,24),
+        BackgroundTransparency=1, Text="Clique em um perfil para selecionar ou desselecionar.",
+        TextColor3=Color3.fromRGB(160,160,160), Font=Theme.fontLight, TextSize=11,
+        TextXAlignment=Enum.TextXAlignment.Left, ZIndex=202,
+    }, popup)
+    local list=create("ScrollingFrame", {
+        Name="ProfileScroll", Position=UDim2.fromOffset(12,70), Size=UDim2.new(1,-24,1,-82),
+        BackgroundColor3=Color3.fromRGB(15,15,15), BackgroundTransparency=0.2,
+        BorderSizePixel=0, ScrollBarThickness=4, CanvasSize=UDim2.new(0,0,0,0),
+        AutomaticCanvasSize=Enum.AutomaticSize.Y, ZIndex=202,
+    }, popup)
+    create("UICorner", {CornerRadius=UDim.new(0,4)}, list)
+    local layout=create("UIListLayout", {Padding=UDim.new(0,5), SortOrder=Enum.SortOrder.LayoutOrder}, list)
+    create("UIPadding", {PaddingTop=UDim.new(0,7), PaddingBottom=UDim.new(0,7), PaddingLeft=UDim.new(0,7), PaddingRight=UDim.new(0,7)}, list)
+
+    local names=listConfigs()
+    if #names==0 then
+        create("TextLabel", {
+            Name="EmptyMessage", Size=UDim2.new(1,-8,0,34), BackgroundTransparency=1,
+            Text="Nenhum perfil salvo encontrado.", TextColor3=Color3.fromRGB(160,160,160),
+            Font=Theme.fontLight, TextSize=12, ZIndex=203,
+        }, list)
+    else
+        for index,name in ipairs(names) do
+            local isSelected=(selectedProfile==name)
+            local row=create("TextButton", {
+                Name="Profile_"..name, Size=UDim2.new(1,-8,0,34),
+                BackgroundColor3=isSelected and Color3.fromRGB(35,55,35) or Color3.fromRGB(30,30,30),
+                BackgroundTransparency=0.08, BorderSizePixel=0, AutoButtonColor=true,
+                Text="", LayoutOrder=index, ZIndex=203,
+            }, list)
+            create("UICorner", {CornerRadius=UDim.new(0,4)}, row)
+            local stroke=create("UIStroke", {
+                Color=isSelected and Color3.fromRGB(100,190,100) or Theme.itemBorder,
+                Transparency=isSelected and 0.12 or 0.65, Thickness=1,
+            }, row)
+            create("TextLabel", {
+                Name="ProfileName", Position=UDim2.fromOffset(10,0), Size=UDim2.new(1,-48,1,0),
+                BackgroundTransparency=1, Text=name, TextColor3=Theme.text,
+                Font=Theme.fontLight, TextSize=12, TextXAlignment=Enum.TextXAlignment.Left, ZIndex=204,
+            }, row)
+            local check=create("TextLabel", {
+                Name="SelectedCheck", Position=UDim2.new(1,-34,0,0), Size=UDim2.fromOffset(26,34),
+                BackgroundTransparency=1, Text=isSelected and "✓" or "", TextColor3=Color3.fromRGB(125,230,125),
+                Font=Theme.fontBold, TextSize=20, ZIndex=204,
+            }, row)
+            row.Activated:Connect(function()
+                if selectedProfile==name then
+                    selectedProfile=nil
+                    row.BackgroundColor3=Color3.fromRGB(30,30,30)
+                    stroke.Color=Theme.itemBorder; stroke.Transparency=0.65
+                    check.Text=""
+                else
+                    selectedProfile=name
+                    for _,child in ipairs(list:GetChildren()) do
+                        if child:IsA("TextButton") then
+                            local chosen=(child.Name=="Profile_"..name)
+                            child.BackgroundColor3=chosen and Color3.fromRGB(35,55,35) or Color3.fromRGB(30,30,30)
+                            local childStroke=child:FindFirstChildOfClass("UIStroke")
+                            if childStroke then childStroke.Color=chosen and Color3.fromRGB(100,190,100) or Theme.itemBorder; childStroke.Transparency=chosen and 0.12 or 0.65 end
+                            local childCheck=child:FindFirstChild("SelectedCheck")
+                            if childCheck then childCheck.Text=chosen and "✓" or "" end
+                        end
+                    end
+                end
+            end)
+        end
+    end
+
+    -- Arrastar a janela pela barra superior, como no Color Picker.
+    local draggingWindow,dragStart,startPosition=false,nil,nil
+    top.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+            draggingWindow=true; dragStart=input.Position; startPosition=popup.Position
+        end
+    end)
+    local moveConn=UserInputService.InputChanged:Connect(function(input)
+        if draggingWindow and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+            local delta=input.Position-dragStart
+            popup.Position=UDim2.new(startPosition.X.Scale,startPosition.X.Offset+delta.X,startPosition.Y.Scale,startPosition.Y.Offset+delta.Y)
+        end
+    end)
+    local endConn=UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingWindow=false end
+    end)
+    popup.Destroying:Connect(function() moveConn:Disconnect(); endConn:Disconnect() end)
+end
+
 addPage(6, {
     {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
     {type="toggle", title="PC Progress", description="Progresso dos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
@@ -2624,9 +2752,10 @@ addPage(14, {
     {type="label", title="CONFIGURAÇÕES / PERFIS"}, {type="separator"},
     {type="textfield", title="Nome do perfil", description="Use o mesmo nome para carregar ou sobrescrever.", defaultValue="Default"},
     {type="invoke", title="Salvar perfil", description="Cria ou atualiza o arquivo com este nome.", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); saveConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Carregar perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); loadConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Carregar perfil", description="Carrega somente o perfil selecionado na Lista de Perfis.", callback=function() if not selectedProfile then notify("Selecione um perfil na Lista de Perfis antes de carregar."); return end; loadConfig(selectedProfile) end},
     {type="invoke", title="Sobrescrever perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); overwriteConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); deleteConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); local name=item and item.getValue and item.getValue() or ""; deleteConfig(name); if safeConfigName(name)==selectedProfile then selectedProfile=nil end end},
+    {type="invoke", title="Lista de Perfis", description="Abre uma janela para selecionar o perfil que será carregado.", callback=openProfileListPopup},
     {type="invoke", title="Atualizar lista de perfis", description="Mostra os nomes dos arquivos salvos na pasta FTFX/Configs.", callback=function() local names=listConfigs(); notify(#names>0 and ("Perfis: "..table.concat(names,", ")) or "Nenhum perfil salvo encontrado.") end},
 })
 
