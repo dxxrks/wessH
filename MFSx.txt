@@ -5,6 +5,11 @@
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
+-- Multiplicador global da duracao das animacoes da interface: 1 = normal.
+local UiAnimationScale = 1
+local function uiTweenDuration(baseDuration)
+    return math.max(0.025, baseDuration * UiAnimationScale)
+end
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 
@@ -398,7 +403,7 @@ local function makeToggle(key, data)
         }
 
         if animate then
-            TweenService:Create(item, TweenInfo.new(0.2), goal):Play()
+            TweenService:Create(item, TweenInfo.new(uiTweenDuration(0.2)), goal):Play()
         else
             item.BackgroundColor3 = goal.BackgroundColor3
             item.BackgroundTransparency = goal.BackgroundTransparency
@@ -503,8 +508,8 @@ local function makeSlider(key, data)
         local thumbPosition = UDim2.new(alpha, -thumb.AbsoluteSize.X / 2, 0.5, -thumb.AbsoluteSize.Y / 2)
 
         if animate then
-            TweenService:Create(fill, TweenInfo.new(0.1), {Size = fillSize}):Play()
-            TweenService:Create(thumb, TweenInfo.new(0.1), {Position = thumbPosition}):Play()
+            TweenService:Create(fill, TweenInfo.new(uiTweenDuration(0.1)), {Size = fillSize}):Play()
+            TweenService:Create(thumb, TweenInfo.new(uiTweenDuration(0.1)), {Position = thumbPosition}):Play()
         else
             fill.Size = fillSize
             thumb.Position = thumbPosition
@@ -815,13 +820,13 @@ local function makeInvoke(key, data)
     }, item)
 
     click.Activated:Connect(function()
-        local tweenIn = TweenService:Create(item, TweenInfo.new(0.12), {
+        local tweenIn = TweenService:Create(item, TweenInfo.new(uiTweenDuration(0.12)), {
             BackgroundTransparency = Theme.itemOnAlpha,
         })
         tweenIn:Play()
         tweenIn.Completed:Once(function()
             if item.Parent then
-                TweenService:Create(item, TweenInfo.new(0.12), {
+                TweenService:Create(item, TweenInfo.new(uiTweenDuration(0.12)), {
                     BackgroundTransparency = 1,
                 }):Play()
             end
@@ -955,7 +960,7 @@ local function openMenu()
     end
     menu.Visible = true
     menu.BackgroundTransparency = 1
-    menuTween = TweenService:Create(menu, TweenInfo.new(0.2), {
+    menuTween = TweenService:Create(menu, TweenInfo.new(uiTweenDuration(0.2)), {
         BackgroundTransparency = Theme.bgAlpha,
     })
     menuTween:Play()
@@ -974,7 +979,7 @@ local function closeMenu()
     if menuTween then
         menuTween:Cancel()
     end
-    menuTween = TweenService:Create(menu, TweenInfo.new(0.2), {
+    menuTween = TweenService:Create(menu, TweenInfo.new(uiTweenDuration(0.2)), {
         BackgroundTransparency = 1,
     })
     menuTween:Play()
@@ -2486,6 +2491,7 @@ addPage(1, {
     {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=true, callback=function(v) UiRgbEnabled=v end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
     {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
+    {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=100, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
 })
 
 addPage(2, {
