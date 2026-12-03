@@ -1598,10 +1598,217 @@ local function stopSpectate()
     if humanoid and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = humanoid end
 end
 
+local NoFogAtmospheres = setmetatable({}, {__mode="k"})
+local NoFogConnection = nil
+local function suppressAtmosphere(atmosphere)
+    if not atmosphere:IsA("Atmosphere") then return end
+    if not NoFogAtmospheres[atmosphere] then
+        NoFogAtmospheres[atmosphere] = {
+            Density=atmosphere.Density, Offset=atmosphere.Offset,
+            Haze=atmosphere.Haze, Glare=atmosphere.Glare,
+        }
+    end
+    atmosphere.Density = 0
+    atmosphere.Haze = 0
+    atmosphere.Glare = 0
+end
 local function setNoFog(enabled)
     FeatureState.NoFog = enabled
-    if enabled then Lighting.FogStart = 0; Lighting.FogEnd = 1000000
-    else Lighting.FogStart = SavedLighting.FogStart; Lighting.FogEnd = SavedLighting.FogEnd end
+    if enabled then
+        Lighting.FogStart = 0
+        Lighting.FogEnd = 1000000
+        for _,obj in ipairs(Lighting:GetDescendants()) do suppressAtmosphere(obj) end
+        if NoFogConnection then NoFogConnection:Disconnect() end
+        NoFogConnection = Lighting.DescendantAdded:Connect(function(obj)
+            if FeatureState.NoFog then task.defer(suppressAtmosphere,obj) end
+        end)
+    else
+        if NoFogConnection then NoFogConnection:Disconnect(); NoFogConnection=nil end
+        Lighting.FogStart = SavedLighting.FogStart
+        Lighting.FogEnd = SavedLighting.FogEnd
+        for atmosphere,props in pairs(NoFogAtmospheres) do
+            if atmosphere and atmosphere.Parent then
+                for property,value in pairs(props) do pcall(function() atmosphere[property]=value end) end
+            end
+            NoFogAtmospheres[atmosphere]=nil
+        end
+    end
+end
+
+-- Recursos Advanced inspirados no Infinite Yield FE 6.5, adaptados para LocalScript.
+local AntiLagActive = false
+local AntiLagConnection = nil
+local AntiLagLightingConnection = nil
+local AntiLagSaved = setmetatable({}, {__mode="k"})
+local AntiLagLightingSaved = setmetatable({}, {__mode="k"})
+local AntiLagTerrainSaved = nil
+local AntiLagQualitySaved = nil
+local AntiLagGlobalShadowsSaved = nil
+local AntiLagFogSaved = nil
+local function applyAntiLagObject(obj)
+    if obj:IsA("BasePart") then
+        if not AntiLagSaved[obj] then AntiLagSaved[obj]={CastShadow=obj.CastShadow,Material=obj.Material,Reflectance=obj.Reflectance} end
+        obj.CastShadow=false; obj.Material=Enum.Material.Plastic; obj.Reflectance=0
+    elseif obj:IsA("Decal") or obj:IsA("Texture") then
+        if not AntiLagSaved[obj] then AntiLagSaved[obj]={Transparency=obj.Transparency} end
+        obj.Transparency=1
+    elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Sparkles") or obj:IsA("Smoke") or obj:IsA("Fire") then
+        if not AntiLagSaved[obj] then AntiLagSaved[obj]={Enabled=obj.Enabled} end
+        obj.Enabled=false
+    elseif obj:IsA("PostEffect") then
+        if not AntiLagLightingSaved[obj] then AntiLagLightingSaved[obj]={Enabled=obj.Enabled} end
+        obj.Enabled=false
+    end
+end
+local function setAntiLag(enabled)
+    if AntiLagActive==enabled then return end
+    AntiLagActive=enabled
+    if enabled then
+        local terrain=Workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            AntiLagTerrainSaved={WaterWaveSize=terrain.WaterWaveSize,WaterWaveSpeed=terrain.WaterWaveSpeed,WaterReflectance=terrain.WaterReflectance,WaterTransparency=terrain.WaterTransparency}
+            terrain.WaterWaveSize=0; terrain.WaterWaveSpeed=0; terrain.WaterReflectance=0; terrain.WaterTransparency=1
+        end
+        AntiLagGlobalShadowsSaved=Lighting.GlobalShadows
+        AntiLagFogSaved={FogStart=Lighting.FogStart,FogEnd=Lighting.FogEnd}
+        Lighting.GlobalShadows=false; Lighting.FogStart=9e9; Lighting.FogEnd=9e9
+        pcall(function() AntiLagQualitySaved=settings().Rendering.QualityLevel; settings().Rendering.QualityLevel=Enum.QualityLevel.Level01 end)
+        for _,obj in ipairs(Workspace:GetDescendants()) do applyAntiLagObject(obj) end
+        for _,obj in ipairs(Lighting:GetDescendants()) do applyAntiLagObject(obj) end
+        if AntiLagConnection then AntiLagConnection:Disconnect() end
+        AntiLagConnection=Workspace.DescendantAdded:Connect(function(obj)
+            if AntiLagActive then task.defer(function() if AntiLagActive and obj.Parent then applyAntiLagObject(obj) end end) end
+        end)
+        AntiLagLightingConnection=Lighting.DescendantAdded:Connect(function(obj)
+            if AntiLagActive then task.defer(function() if AntiLagActive and obj.Parent then applyAntiLagObject(obj) end end) end
+        end)
+    else
+        if AntiLagConnection then AntiLagConnection:Disconnect(); AntiLagConnection=nil end
+        if AntiLagLightingConnection then AntiLagLightingConnection:Disconnect(); AntiLagLightingConnection=nil end
+        for obj,props in pairs(AntiLagSaved) do
+            if obj and obj.Parent then for property,value in pairs(props) do pcall(function() obj[property]=value end) end end
+            AntiLagSaved[obj]=nil
+        end
+        for obj,props in pairs(AntiLagLightingSaved) do
+            if obj and obj.Parent then for property,value in pairs(props) do pcall(function() obj[property]=value end) end end
+            AntiLagLightingSaved[obj]=nil
+        end
+        if AntiLagTerrainSaved then
+            local terrain=Workspace:FindFirstChildOfClass("Terrain")
+            if terrain then for property,value in pairs(AntiLagTerrainSaved) do pcall(function() terrain[property]=value end) end end
+            AntiLagTerrainSaved=nil
+        end
+        if AntiLagGlobalShadowsSaved~=nil then Lighting.GlobalShadows=AntiLagGlobalShadowsSaved; AntiLagGlobalShadowsSaved=nil end
+        if AntiLagFogSaved then Lighting.FogStart=AntiLagFogSaved.FogStart; Lighting.FogEnd=AntiLagFogSaved.FogEnd; AntiLagFogSaved=nil end
+        if AntiLagQualitySaved~=nil then pcall(function() settings().Rendering.QualityLevel=AntiLagQualitySaved end); AntiLagQualitySaved=nil end
+    end
+end
+
+local NoLightActive=false
+local NoLightConnection=nil
+local NoLightSaved=setmetatable({}, {__mode="k"})
+local function suppressLight(obj)
+    if obj:IsA("Light") or obj:IsA("Beam") then
+        if NoLightSaved[obj]==nil then NoLightSaved[obj]=obj.Enabled end
+        obj.Enabled=false
+    end
+end
+local function setNoLight(enabled)
+    if NoLightActive==enabled then return end
+    NoLightActive=enabled
+    if enabled then
+        for _,obj in ipairs(Workspace:GetDescendants()) do suppressLight(obj) end
+        if NoLightConnection then NoLightConnection:Disconnect() end
+        NoLightConnection=Workspace.DescendantAdded:Connect(function(obj)
+            if NoLightActive then task.defer(suppressLight,obj) end
+        end)
+    else
+        if NoLightConnection then NoLightConnection:Disconnect(); NoLightConnection=nil end
+        for obj,wasEnabled in pairs(NoLightSaved) do
+            if obj and obj.Parent then pcall(function() obj.Enabled=wasEnabled end) end
+            NoLightSaved[obj]=nil
+        end
+    end
+end
+
+local FPSCapValue=144
+local function setFPSCap(enabled)
+    local capValue=tonumber(FPSCapValue)
+    if enabled then
+        if not capValue or capValue<=0 then notify("Informe um FPS Cap maior que zero."); return end
+        if type(setfpscap)=="function" then
+            local ok,err=pcall(setfpscap,capValue)
+            if not ok then notify("Não foi possível aplicar o FPS Cap: "..tostring(err)) end
+        else
+            notify("Set FPS Cap requer a função setfpscap do executor.")
+        end
+    else
+        if type(setfpscap)=="function" then pcall(setfpscap,1000) end
+    end
+end
+
+local function teleportToPlayer(target)
+    if not target or target==player then return end
+    local character=player.Character
+    local targetCharacter=target.Character
+    local humanoid=character and character:FindFirstChildWhichIsA("Humanoid")
+    local root=character and character:FindFirstChild("HumanoidRootPart")
+    if not character or not targetCharacter or not root then notify("Personagem do jogador não encontrado."); return end
+    if humanoid and humanoid.SeatPart then humanoid.Sit=false; task.wait(0.1) end
+    local targetPivot=targetCharacter:GetPivot()
+    local targetPosition=targetPivot.Position
+    character:PivotTo(CFrame.new(targetPosition+(targetPivot.LookVector*3),targetPosition))
+    pcall(function() root.AssemblyLinearVelocity=Vector3.zero; root.AssemblyAngularVelocity=Vector3.zero end)
+end
+
+local function openTeleportPlayerPopup()
+    if activeColorPickerPopup then activeColorPickerPopup() end
+    local popup
+    local function closePopup()
+        if popup then popup:Destroy(); popup=nil end
+        if activeColorPickerPopup==closePopup then activeColorPickerPopup=nil end
+    end
+    popup=create("Frame",{Name="TeleportPlayerList",AnchorPoint=Vector2.new(0.5,0.5),Position=UDim2.fromScale(0.5,0.5),Size=UDim2.fromOffset(310,310),BackgroundColor3=Theme.bg,BackgroundTransparency=0.04,BorderSizePixel=0,Active=true,ZIndex=200},screenGui)
+    activeColorPickerPopup=closePopup
+    create("UICorner",{CornerRadius=UDim.new(0,6)},popup)
+    registerInnerRgb(create("UIStroke",{Color=Theme.border,Thickness=Theme.borderSize,Transparency=0.12},popup),"Color")
+    local top=create("Frame",{Name="TeleportHeader",Size=UDim2.new(1,0,0,36),BackgroundColor3=Color3.fromRGB(18,18,18),BackgroundTransparency=0.05,BorderSizePixel=0,Active=true,ZIndex=201},popup)
+    create("UICorner",{CornerRadius=UDim.new(0,5)},top)
+    create("TextLabel",{Name="TeleportTitle",Size=UDim2.new(1,-48,1,0),Position=UDim2.fromOffset(12,0),BackgroundTransparency=1,Text="TP - Jogadores",TextColor3=Theme.text,Font=Theme.fontBold,TextSize=14,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=202},top)
+    local close=create("TextButton",{Name="Close",Size=UDim2.fromOffset(28,28),Position=UDim2.new(1,-32,0,4),BackgroundColor3=Color3.fromRGB(65,25,25),Text="×",TextColor3=Theme.text,Font=Theme.fontBold,TextSize=22,BorderSizePixel=0,ZIndex=203},top)
+    create("UICorner",{CornerRadius=UDim.new(0,4)},close); close.Activated:Connect(closePopup)
+    create("TextLabel",{Name="TeleportHint",Position=UDim2.fromOffset(12,42),Size=UDim2.new(1,-24,0,22),BackgroundTransparency=1,Text="Clique no jogador para teleportar até ele.",TextColor3=Color3.fromRGB(160,160,160),Font=Theme.fontLight,TextSize=11,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=202},popup)
+    local list=create("ScrollingFrame",{Name="TeleportScroll",Position=UDim2.fromOffset(12,70),Size=UDim2.new(1,-24,1,-82),BackgroundColor3=Color3.fromRGB(15,15,15),BackgroundTransparency=0.2,BorderSizePixel=0,ScrollBarThickness=4,CanvasSize=UDim2.new(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ZIndex=202},popup)
+    create("UICorner",{CornerRadius=UDim.new(0,4)},list)
+    create("UIListLayout",{Padding=UDim.new(0,5),SortOrder=Enum.SortOrder.LayoutOrder},list)
+    create("UIPadding",{PaddingTop=UDim.new(0,7),PaddingBottom=UDim.new(0,7),PaddingLeft=UDim.new(0,7),PaddingRight=UDim.new(0,7)},list)
+    local targets={}
+    for _,target in ipairs(Players:GetPlayers()) do if target~=player then table.insert(targets,target) end end
+    table.sort(targets,function(a,b) return a.Name:lower()<b.Name:lower() end)
+    if #targets==0 then
+        create("TextLabel",{Name="EmptyMessage",Size=UDim2.new(1,-8,0,34),BackgroundTransparency=1,Text="Nenhum outro jogador encontrado.",TextColor3=Color3.fromRGB(160,160,160),Font=Theme.fontLight,TextSize=12,ZIndex=203},list)
+    else
+        for index,target in ipairs(targets) do
+            local row=create("TextButton",{Name="Player_"..target.UserId,Size=UDim2.new(1,-8,0,36),BackgroundColor3=Color3.fromRGB(30,30,30),BackgroundTransparency=0.08,BorderSizePixel=0,AutoButtonColor=true,Text="",LayoutOrder=index,ZIndex=203},list)
+            create("UICorner",{CornerRadius=UDim.new(0,4)},row)
+            create("TextLabel",{Name="PlayerName",Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-20,1,0),BackgroundTransparency=1,Text=target.DisplayName.."  (@"..target.Name..")",TextColor3=Theme.text,Font=Theme.fontLight,TextSize=12,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=204},row)
+            row.Activated:Connect(function() teleportToPlayer(target); closePopup() end)
+        end
+    end
+    local draggingWindow,dragStart,startPosition=false,nil,nil
+    top.InputBegan:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingWindow=true; dragStart=input.Position; startPosition=popup.Position end
+    end)
+    local changed=UserInputService.InputChanged:Connect(function(input)
+        if draggingWindow and (input.UserInputType==Enum.UserInputType.MouseMovement or input.UserInputType==Enum.UserInputType.Touch) then
+            local delta=input.Position-dragStart
+            popup.Position=UDim2.new(startPosition.X.Scale,startPosition.X.Offset+delta.X,startPosition.Y.Scale,startPosition.Y.Offset+delta.Y)
+        end
+    end)
+    local ended=UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then draggingWindow=false end
+    end)
+    popup.Destroying:Connect(function() changed:Disconnect(); ended:Disconnect() end)
 end
 
 local function setBlackFog(enabled)
@@ -2481,6 +2688,7 @@ addPage(1, {
     {type="separator"},
     {type="label", title="ADVANCED"},
     {type="separator"},
+    {type="page", title="Advanced", targetPage=15},
     {type="page", title="General Customization", targetPage=2},
     {type="page", title="Crosshair / Misc", targetPage=5},
     {type="page", title="Danger Settings", targetPage=7},
@@ -2494,11 +2702,22 @@ addPage(1, {
     {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=100, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
 })
 
+addPage(15, {
+    {type="toggle", title="Antilag", description="Reduz efeitos, texturas, reflexos e sombras localmente; ao desligar, restaura o que foi salvo.", callback=setAntiLag},
+    {type="textfield", title="FPS Cap Value", description="Valor numérico usado pelo Set FPS Cap (padrão: 144).", defaultValue="144", callback=function(v) FPSCapValue=tonumber(v) or FPSCapValue end},
+    {type="toggle", title="Set FPS Cap", description="Aplica o limite informado acima usando setfpscap quando disponível.", callback=setFPSCap},
+    {type="invoke", title="TP", description="Abre a lista de jogadores; clique em um nome para teleportar até ele.", callback=openTeleportPlayerPopup},
+    {type="invoke", title="Thirdp", description="Muda a câmera para terceira pessoa.", callback=function() player.CameraMode=Enum.CameraMode.Classic end},
+    {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
+    {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
+    {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=setNoFog},
+    {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=setNoLight},
+})
+
 addPage(2, {
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
     {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
-    {type="toggle", title="No Fog", description="Desativa neblina local.", callback=setNoFog},
     {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
     {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
 })
@@ -2507,8 +2726,6 @@ addPage(3, {
     {type="textfield", title="Spectate Player", description="Digite o nome exato do jogador.", defaultValue=""},
     {type="invoke", title="Start Spectate", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Spectate Player"); setSpectate(item and item.getValue and item.getValue() or "") end},
     {type="invoke", title="Stop Spectate", callback=stopSpectate},
-    {type="slider", title="Camera FOV", description="Campo de visão local da câmera.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
-    {type="invoke", title="Reset Camera FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
 })
 
 addPage(4, {
