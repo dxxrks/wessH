@@ -1601,60 +1601,46 @@ end
 local AdvancedFeatures = (function()
 local NoFogAtmospheres = {}
 local NoFogConnection = nil
--- Sky Black: troca as seis faces do céu por textura vazia e restaura o sky original.
-local SkyBlackActive = false
-local SkyBlackSaved = {}
-local SkyBlackCreated = nil
-local SkyBlackConnection = nil
-local SkyFaceProperties = {"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"}
-local function applyBlackSky(sky)
-    if not sky or not sky:IsA("Sky") then return end
-    if not SkyBlackSaved[sky] then
-        local saved = {}
-        for _, property in ipairs(SkyFaceProperties) do saved[property] = sky[property] end
-        saved.CelestialBodiesShown = sky.CelestialBodiesShown
-        saved.StarCount = sky.StarCount
-        saved.SunAngularSize = sky.SunAngularSize
-        saved.MoonAngularSize = sky.MoonAngularSize
-        SkyBlackSaved[sky] = saved
+local BlackFogAtmospheres = {}
+local BlackFogConnection = nil
+local BlackFogSavedColor = Lighting.FogColor
+local function applyBlackFogAtmosphere(obj)
+    if not obj or not obj:IsA("Atmosphere") then return end
+    if not BlackFogAtmospheres[obj] then
+        BlackFogAtmospheres[obj] = {
+            Color = obj.Color, Decay = obj.Decay, Density = obj.Density,
+            Haze = obj.Haze, Glare = obj.Glare, Offset = obj.Offset,
+        }
     end
-    for _, property in ipairs(SkyFaceProperties) do
-        pcall(function() sky[property] = "rbxassetid://0" end)
-    end
-    pcall(function() sky.CelestialBodiesShown = false end)
-    pcall(function() sky.StarCount = 0 end)
-    pcall(function() sky.SunAngularSize = 0 end)
-    pcall(function() sky.MoonAngularSize = 0 end)
+    pcall(function()
+        obj.Color = Color3.new(0, 0, 0)
+        obj.Decay = Color3.new(0, 0, 0)
+        obj.Density = 0.35
+        obj.Haze = 10
+        obj.Glare = 0
+    end)
 end
-local function setSkyBlack(enabled)
+local function setBlackFog(enabled)
+    FeatureState.BlackFog = enabled
     if enabled then
-        if SkyBlackActive then return end
-        SkyBlackActive = true
-        local foundSky = false
-        for _, child in ipairs(Lighting:GetChildren()) do
-            if child:IsA("Sky") then foundSky = true; applyBlackSky(child) end
-        end
-        if not foundSky then
-            local sky = Instance.new("Sky")
-            sky.Name = "WessH_SkyBlack"
-            SkyBlackCreated = sky
-            applyBlackSky(sky)
-            sky.Parent = Lighting
-        end
-        if SkyBlackConnection then SkyBlackConnection:Disconnect() end
-        SkyBlackConnection = Lighting.ChildAdded:Connect(function(child)
-            if SkyBlackActive and child:IsA("Sky") then task.defer(applyBlackSky, child) end
+        BlackFogSavedColor = Lighting.FogColor
+        Lighting.FogColor = Color3.new(0, 0, 0)
+        for _, obj in ipairs(Lighting:GetDescendants()) do applyBlackFogAtmosphere(obj) end
+        if BlackFogConnection then BlackFogConnection:Disconnect() end
+        BlackFogConnection = Lighting.DescendantAdded:Connect(function(obj)
+            if FeatureState.BlackFog then task.defer(applyBlackFogAtmosphere, obj) end
         end)
     else
-        SkyBlackActive = false
-        if SkyBlackConnection then SkyBlackConnection:Disconnect(); SkyBlackConnection = nil end
-        for sky, saved in pairs(SkyBlackSaved) do
-            if sky and sky.Parent then
-                for property, value in pairs(saved) do pcall(function() sky[property] = value end) end
+        if BlackFogConnection then BlackFogConnection:Disconnect(); BlackFogConnection = nil end
+        Lighting.FogColor = BlackFogSavedColor
+        for atmosphere, props in pairs(BlackFogAtmospheres) do
+            if atmosphere and atmosphere.Parent then
+                for property, value in pairs(props) do
+                    pcall(function() atmosphere[property] = value end)
+                end
             end
-            SkyBlackSaved[sky] = nil
+            BlackFogAtmospheres[atmosphere] = nil
         end
-        if SkyBlackCreated then pcall(function() SkyBlackCreated:Destroy() end); SkyBlackCreated = nil end
     end
 end
 local function suppressAtmosphere(atmosphere)
@@ -1870,7 +1856,7 @@ end
 
     return {
         setNoFog = setNoFog,
-        setSkyBlack = setSkyBlack,
+        setBlackFog = setBlackFog,
         setAntiLag = setAntiLag,
         setNoLight = setNoLight,
         setFPSCap = setFPSCap,
@@ -2778,7 +2764,7 @@ addPage(15, {
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
-    {type="toggle", title="Sky Black", description="Deixa o céu preto localmente; restaura o sky original ao desligar.", callback=AdvancedFeatures.setSkyBlack},
+    {type="toggle", title="Blackfog", description="Deixa FogColor e Atmosphere pretos; restaura os valores originais ao desligar.", callback=AdvancedFeatures.setBlackFog},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
