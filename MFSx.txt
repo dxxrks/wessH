@@ -1598,7 +1598,7 @@ local function stopSpectate()
     if humanoid and Workspace.CurrentCamera then Workspace.CurrentCamera.CameraSubject = humanoid end
 end
 
-local NoFogAtmospheres = setmetatable({}, {__mode="k"})
+local NoFogAtmospheres = {}
 local NoFogConnection = nil
 local function suppressAtmosphere(atmosphere)
     if not atmosphere:IsA("Atmosphere") then return end
@@ -1639,8 +1639,8 @@ end
 local AntiLagActive = false
 local AntiLagConnection = nil
 local AntiLagLightingConnection = nil
-local AntiLagSaved = setmetatable({}, {__mode="k"})
-local AntiLagLightingSaved = setmetatable({}, {__mode="k"})
+local AntiLagSaved = {}
+local AntiLagLightingSaved = {}
 local AntiLagTerrainSaved = nil
 local AntiLagQualitySaved = nil
 local AntiLagGlobalShadowsSaved = nil
@@ -1706,7 +1706,7 @@ end
 
 local NoLightActive=false
 local NoLightConnection=nil
-local NoLightSaved=setmetatable({}, {__mode="k"})
+local NoLightSaved={}
 local function suppressLight(obj)
     if obj:IsA("Light") or obj:IsA("Beam") then
         if NoLightSaved[obj]==nil then NoLightSaved[obj]=obj.Enabled end
