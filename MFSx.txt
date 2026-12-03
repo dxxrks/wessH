@@ -170,20 +170,30 @@ menuBorders.Bottom = makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.b
 create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Bottom)
 
 -- RGB contínuo nas bordas externas da interface.
+local UiRgbEnabled = true
 local rgbBorderConnection
 rgbBorderConnection = game:GetService("RunService").RenderStepped:Connect(function()
     if not screenGui.Parent then
         if rgbBorderConnection then rgbBorderConnection:Disconnect() end
         return
     end
-    local hue = (os.clock() * 0.16) % 1
-    local color = Color3.fromHSV(hue, 1, 1)
-    menuStroke.Color = color
-    for _, border in pairs(menuBorders) do
-        border.BackgroundColor3 = color
+    local innerColor
+    if UiRgbEnabled then
+        local hue = (os.clock() * 0.16) % 1
+        local color = Color3.fromHSV(hue, 1, 1)
+        menuStroke.Color = color
+        for _, border in pairs(menuBorders) do
+            border.BackgroundColor3 = color
+        end
+        -- Tons suaves e levemente transparentes para divisórias e contornos internos.
+        innerColor = Color3.fromHSV(hue, 0.38, 0.72)
+    else
+        menuStroke.Color = Theme.border
+        for _, border in pairs(menuBorders) do
+            border.BackgroundColor3 = Theme.border
+        end
+        innerColor = Theme.border:Lerp(Color3.new(1, 1, 1), 0.18)
     end
-    -- Tons suaves e levemente transparentes para divisórias e contornos internos.
-    local innerColor = Color3.fromHSV(hue, 0.38, 0.72)
     for i = #rgbInnerLines, 1, -1 do
         local entry = rgbInnerLines[i]
         local object = entry.object
@@ -2471,6 +2481,11 @@ addPage(1, {
     {type="page", title="Danger Settings", targetPage=7},
     {type="page", title="Rope Settings", targetPage=8},
     {type="page", title="Profiles", targetPage=14},
+    {type="separator"},
+    {type="label", title="PERSONALIZAÇÃO DA UI"},
+    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=true, callback=function(v) UiRgbEnabled=v end},
+    {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
+    {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
 })
 
 addPage(2, {
