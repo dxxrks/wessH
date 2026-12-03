@@ -1141,7 +1141,7 @@ local CurrentJump = 50
 local RopeMaxDistance = 18
 local RopeDebounce = {}
 local CrosshairSize, CrosshairGap, CrosshairThickness = 8, 5, 2
--- Ajustes do Player ESP expostos na página ESP Customization.
+-- Ajustes do ESP expostos na página ESP Customization.
 local ESPConfig = {
     SurvivorFill = Color3.fromRGB(50, 255, 100),
     BeastFill = Color3.fromRGB(255, 65, 65),
@@ -2459,8 +2459,7 @@ end)
 addPage(1, {
     {type="label", title="GAME"},
     {type="separator"},
-    {type="page", title="Player ESP", targetPage=10},
-    {type="page", title="ESP Customization", targetPage=11},
+    {type="page", title="ESP", targetPage=10},
     {type="page", title="Gadgets / Timers", targetPage=6},
     {type="page", title="Camera Views", targetPage=3},
     {type="page", title="Movement", targetPage=4},
@@ -2471,13 +2470,16 @@ addPage(1, {
     {type="page", title="Crosshair / Misc", targetPage=5},
     {type="page", title="Danger Settings", targetPage=7},
     {type="page", title="Rope Settings", targetPage=8},
+    {type="page", title="Profiles", targetPage=14},
 })
 
 addPage(2, {
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
     {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
-    {type="invoke", title="Refresh Map ESP", description="Atualiza os destaques dos objetos do mapa.", callback=function() refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP) end},
+    {type="toggle", title="No Fog", description="Desativa neblina local.", callback=setNoFog},
+    {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
+    {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
 })
 
 addPage(3, {
@@ -2494,9 +2496,6 @@ addPage(4, {
     {type="toggle", title="Enable Jump", description="Aplica JumpPower local.", callback=function(v) FeatureState.JumpEnabled=v; if v then setMovement() else local h=getHumanoid(player); if h then h.JumpPower=50 end end end},
     {type="slider", title="Jump Power", defaultValue=50,minValue=20,maxValue=120,callback=function(v) CurrentJump=v; if FeatureState.JumpEnabled then setMovement() end end},
     {type="invoke", title="Reset Movement", callback=function() FeatureState.SpeedEnabled=false; FeatureState.JumpEnabled=false; local h=getHumanoid(player); if h then h.WalkSpeed=16; h.JumpPower=50 end end},
-    {type="toggle", title="No Fog", description="Desativa neblina local.", callback=setNoFog},
-    {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
-    {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
 })
 
 addPage(5, {
@@ -2504,7 +2503,7 @@ addPage(5, {
     {type="slider", title="Crosshair Size", defaultValue=8,minValue=2,maxValue=30,callback=function(v) CrosshairSize=v; updateCrosshair() end},
     {type="slider", title="Crosshair Gap", defaultValue=5,minValue=0,maxValue=25,callback=function(v) CrosshairGap=v; updateCrosshair() end},
     {type="slider", title="Crosshair Thickness", defaultValue=2,minValue=1,maxValue=8,callback=function(v) CrosshairThickness=v; updateCrosshair() end},
-    {type="invoke", title="Reset ESP/Crosshair", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
+    {type="invoke", title="Reset Crosshair / Player Visuals", callback=function() FeatureState.SkeletonESP=false; FeatureState.BoxESP=false; FeatureState.Tracers=false; FeatureState.Crosshair=false; refreshPlayerESP(); crosshairGui.Visible=false end},
 })
 
 -- Gerenciador de perfis no estilo do FTFX: cada perfil tem seu proprio JSON.
@@ -2602,14 +2601,7 @@ local function deleteConfig(name)
 end
 
 addPage(6, {
-    {type="label", title="CONFIGURAÇÕES / PERFIS"}, {type="separator"},
-    {type="textfield", title="Nome do perfil", description="Use o mesmo nome para carregar ou sobrescrever.", defaultValue="Default"},
-    {type="invoke", title="Salvar perfil", description="Cria ou atualiza o arquivo com este nome.", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); saveConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Carregar perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); loadConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Sobrescrever perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); overwriteConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); deleteConfig(item and item.getValue and item.getValue() or "") end},
-    {type="invoke", title="Atualizar lista de perfis", description="Mostra os nomes dos arquivos salvos na pasta FTFX/Configs.", callback=function() local names=listConfigs(); notify(#names>0 and ("Perfis: "..table.concat(names,", ")) or "Nenhum perfil salvo encontrado.") end},
-    {type="separator"}, {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
+    {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
     {type="toggle", title="PC Progress", description="Progresso dos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
     {type="page", title="Personalizar PC Progress", targetPage=12},
     {type="toggle", title="Door Progress", description="Progresso das portas.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
@@ -2627,6 +2619,17 @@ addPage(6, {
     {type="invoke", title="Rescan Progress Objects", callback=scanProgressObjects},
 })
 
+
+addPage(14, {
+    {type="label", title="CONFIGURAÇÕES / PERFIS"}, {type="separator"},
+    {type="textfield", title="Nome do perfil", description="Use o mesmo nome para carregar ou sobrescrever.", defaultValue="Default"},
+    {type="invoke", title="Salvar perfil", description="Cria ou atualiza o arquivo com este nome.", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); saveConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Carregar perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); loadConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Sobrescrever perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); overwriteConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); deleteConfig(item and item.getValue and item.getValue() or "") end},
+    {type="invoke", title="Atualizar lista de perfis", description="Mostra os nomes dos arquivos salvos na pasta FTFX/Configs.", callback=function() local names=listConfigs(); notify(#names>0 and ("Perfis: "..table.concat(names,", ")) or "Nenhum perfil salvo encontrado.") end},
+})
+
 addPage(7, {
     {type="toggle", title="Never Fail Hacking", description="Usa o RemoteEvent SetPlayerMinigameResult da sua experiência.", callback=function(v)
         FeatureState.NeverFail=v
@@ -2641,10 +2644,6 @@ addPage(7, {
     {type="invoke", title="Use Beast Ability", callback=function() fireBeastAction("Input") end},
     {type="toggle", title="Auto Ability", callback=function(v) FeatureState.AutoAbility=v; setLoop("AutoAbility",v,3,function() fireBeastAction("Input") end) end},
     {type="slider", title="Ability Interval", defaultValue=3,minValue=0.2,maxValue=15,isFloating=true,callback=function(v) FeatureState.AbilityInterval=v; if FeatureState.AutoAbility then setLoop("AutoAbility",true,v,function() fireBeastAction("Input") end) end end},
-    {type="invoke", title="Unrope Player", callback=unropePlayer},
-    {type="toggle", title="Auto Unrope", callback=function(v) FeatureState.AutoUnrope=v; setLoop("AutoUnrope",v,1,function() unropePlayer() end) end},
-    {type="toggle", title="Flop Helper", callback=function(v) FeatureState.FlopHelper=v; setLoop("FlopHelper",v,2,doFlop) end},
-    {type="invoke", title="Flop Now", callback=doFlop},
 })
 
 addPage(8, {
@@ -2664,8 +2663,13 @@ addPage(8, {
     end},
     {type="toggle", title="Auto Rope Helper", description="Prende jogadores ragdolled próximos, usando o HammerEvent do jogo.", callback=function(v) FeatureState.AutoRope=v; setLoop("AutoRope",v,0.35,ropeNearestRagdolled) end},
     {type="slider", title="Rope Max Distance", defaultValue=18,minValue=5,maxValue=60,callback=function(v) RopeMaxDistance=v end},
-    {type="invoke", title="Stop All Auto Actions", callback=function()
-        for _,name in ipairs({"AutoFatigue","AutoAbility","AutoUnrope","AutoRope","NeverFail","FlopHelper"}) do FeatureState[name]=false; if AutoLoops[name] then task.cancel(AutoLoops[name]); AutoLoops[name]=nil end end
+    {type="separator"}, {type="label", title="UNROPE / FLOP HELPERS"}, {type="separator"},
+    {type="invoke", title="Unrope Player", callback=unropePlayer},
+    {type="toggle", title="Auto Unrope", callback=function(v) FeatureState.AutoUnrope=v; setLoop("AutoUnrope",v,1,function() unropePlayer() end) end},
+    {type="toggle", title="Flop Helper", callback=function(v) FeatureState.FlopHelper=v; setLoop("FlopHelper",v,2,doFlop) end},
+    {type="invoke", title="Flop Now", callback=doFlop},
+    {type="invoke", title="Stop Rope Auto Actions", callback=function()
+        for _,name in ipairs({"AutoUnrope","AutoRope","FlopHelper"}) do FeatureState[name]=false; if AutoLoops[name] then task.cancel(AutoLoops[name]); AutoLoops[name]=nil end end
     end},
 })
 
@@ -2694,9 +2698,13 @@ addPage(13, {
 })
 
 addPage(10, {
+    {type="page", title="ESP Customization", targetPage=11},
+    {type="separator"},
+    {type="invoke", title="Refresh Map ESP", description="Atualiza os destaques dos objetos do mapa.", callback=function() refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP) end},
+    {type="separator"},
     {type="label", title="ESP PLAYERS"},
     {type="separator"},
-    {type="toggle", title="Player ESP", description="Ativa o destaque dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
+    {type="toggle", title="ESP", description="Ativa o destaque dos jogadores.", callback=function(v) FeatureState.PlayerESP=v; refreshPlayerESP() end},
     {type="toggle", title="Skeleton ESP", description="Esqueleto 2D usando projeção da câmera.", callback=function(v) FeatureState.SkeletonESP=v end},
     {type="toggle", title="Box ESP", description="Caixa 2D contornando o personagem, visível através de paredes e portas.", callback=function(v) FeatureState.BoxESP=v end},
     {type="toggle", title="Tracers", description="Linhas da parte inferior da tela até os jogadores.", callback=function(v) FeatureState.Tracers=v end},
