@@ -1601,6 +1601,23 @@ end
 local AdvancedFeatures = (function()
 local NoFogAtmospheres = {}
 local NoFogConnection = nil
+local BlackFogColorActive = false
+local BlackFogOriginalColor = nil
+local function setBlackFogColor(enabled)
+    if enabled then
+        if not BlackFogColorActive then
+            BlackFogOriginalColor = Lighting.FogColor
+            BlackFogColorActive = true
+        end
+        Lighting.FogColor = Color3.new(0, 0, 0)
+    else
+        if BlackFogColorActive and BlackFogOriginalColor then
+            Lighting.FogColor = BlackFogOriginalColor
+        end
+        BlackFogOriginalColor = nil
+        BlackFogColorActive = false
+    end
+end
 local function suppressAtmosphere(atmosphere)
     if not atmosphere:IsA("Atmosphere") then return end
     if not NoFogAtmospheres[atmosphere] then
@@ -1814,6 +1831,7 @@ end
 
     return {
         setNoFog = setNoFog,
+        setBlackFog = setBlackFogColor,
         setAntiLag = setAntiLag,
         setNoLight = setNoLight,
         setFPSCap = setFPSCap,
@@ -2721,6 +2739,7 @@ addPage(15, {
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
+    {type="toggle", title="Blackfog", description="Deixa a cor da neblina preta localmente; restaura a cor original ao desligar.", callback=AdvancedFeatures.setBlackFog},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
