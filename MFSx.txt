@@ -149,16 +149,32 @@ local menu = create("Frame", {
     ZIndex = 50,
 }, screenGui)
 create("UICorner", {CornerRadius = UDim.new(0, 7)}, menu)
-create("UIStroke", {Color = Theme.border, Thickness = 1}, menu)
+local menuStroke = create("UIStroke", {Color = Theme.border, Thickness = 1}, menu)
 
-makeBorder(menu, "TopBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 0, -Theme.borderSize))
-create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("TopBorder"))
-makeBorder(menu, "LeftBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(0, -Theme.borderSize, 0, -Theme.borderSize))
-create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("LeftBorder"))
-makeBorder(menu, "RightBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(1, 0, 0, -Theme.borderSize))
-create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("RightBorder"))
-makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 1, 0))
-create("UICorner", {CornerRadius = UDim.new(0, 5)}, menu:FindFirstChild("BottomBorder"))
+local menuBorders = {}
+menuBorders.Top = makeBorder(menu, "TopBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Top)
+menuBorders.Left = makeBorder(menu, "LeftBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(0, -Theme.borderSize, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Left)
+menuBorders.Right = makeBorder(menu, "RightBorder", UDim2.new(0, Theme.borderSize, 1, Theme.borderSize * 2), UDim2.new(1, 0, 0, -Theme.borderSize))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Right)
+menuBorders.Bottom = makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 1, 0))
+create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Bottom)
+
+-- RGB contínuo nas bordas externas da interface.
+local rgbBorderConnection
+rgbBorderConnection = game:GetService("RunService").RenderStepped:Connect(function()
+    if not screenGui.Parent then
+        if rgbBorderConnection then rgbBorderConnection:Disconnect() end
+        return
+    end
+    local hue = (os.clock() * 0.16) % 1
+    local color = Color3.fromHSV(hue, 1, 1)
+    menuStroke.Color = color
+    for _, border in pairs(menuBorders) do
+        border.BackgroundColor3 = color
+    end
+end)
 
 local header = create("Frame", {
     Name = "Header",
@@ -1292,61 +1308,23 @@ local function refreshMapESP(kind, enabled)
     end
 
     for _, object in ipairs(currentObjects) do
-        if kind == "Door" then
-            -- Door ESP usa SelectionBox por peça, não Highlight.
-            -- Isso evita consumir os slots limitados de Highlight do Roblox,
-            -- que são usados pelo Player ESP e pelo Box ESP.
-            local folder = MapHighlights[object]
-            if not folder or not folder.Parent or not folder:IsA("Folder") then
-                if folder then folder:Destroy() end
-                folder = Instance.new("Folder")
-                folder.Name = "WessHDoorSelectionBoxes"
-                folder:SetAttribute("WessHKind", "Door")
-                folder.Parent = Workspace
-                MapHighlights[object] = folder
-            end
-
-            local liveParts = {}
-            local partIndex = 0
-            for _, part in ipairs(object:GetDescendants()) do
-                if part:IsA("BasePart") then
-                    partIndex += 1
-                    liveParts[part] = true
-                    local selection = folder:FindFirstChild("Part_" .. partIndex)
-                    if not selection then
-                        selection = Instance.new("SelectionBox")
-                        selection.Name = "Part_" .. partIndex
-                        selection.Adornee = part
-                        selection.LineThickness = 0.035
-                        selection.Parent = folder
-                    end
-                    selection.Adornee = part
-                    selection.Color3 = ESPConfig.DoorOutline
-                    selection.SurfaceColor3 = ESPConfig.DoorFill
-                    selection.SurfaceTransparency = ESPConfig.DoorFillTransparency
-                    selection.Transparency = ESPConfig.DoorOutlineTransparency
-                end
-            end
-            for _, selection in ipairs(folder:GetChildren()) do
-                local part = selection:IsA("SelectionBox") and selection.Adornee
-                if not part or not liveParts[part] then selection:Destroy() end
-            end
-        else
+        do
             local highlight = MapHighlights[object]
             if not highlight or not highlight.Parent or not highlight:IsA("Highlight") then
                 if highlight then highlight:Destroy() end
                 highlight = Instance.new("Highlight")
                 highlight.Name = "WessH" .. kind .. "Highlight"
                 highlight.Adornee = object
-                highlight.FillColor = colors[kind]
-                highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
-                highlight.FillTransparency = 0.55
-                highlight.OutlineTransparency = 0
-                highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 highlight:SetAttribute("WessHKind", kind)
                 highlight.Parent = Workspace
                 MapHighlights[object] = highlight
             end
+            highlight.Adornee = object
+            highlight.FillColor = colors[kind]
+            highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
+            highlight.FillTransparency = kind == "Door" and ESPConfig.DoorFillTransparency or 0.55
+            highlight.OutlineTransparency = kind == "Door" and ESPConfig.DoorOutlineTransparency or 0
+            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
         end
     end
 end
@@ -2727,10 +2705,10 @@ addPage(11, {
     {type="slider", title="Box Beast Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.BoxBeastOutlineTransparency=v/100; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="DOOR ESP COLORS"},
-    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.FillColor=c end end end},
-    {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
-    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.OutlineColor=c end end end},
-    {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
+    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillColor=c end end end},
+    {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
+    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineColor=c end end end},
+    {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
