@@ -1213,6 +1213,9 @@ local function notify(message)
 end
 
 
+local CustomAudio = {}
+do
+
 -- Sons personalizados do jogo (arquivos fornecidos pelo usuario).
 -- Os audios ficam comprimidos para manter o script leve para o executor.
 local CUSTOM_AUDIO_FOLDER = "WessH/Audio"
@@ -1404,6 +1407,9 @@ player.CharacterAdded:Connect(function(character)
         watchCharacterSounds(character)
     end
 end)
+
+CustomAudio.setEnabled = setCustomGameSounds
+end
 
 local function getCharacter(plr)
     return plr and plr.Character
@@ -3599,7 +3605,7 @@ end
 
 addPage(6, {
     {type="label", title="SONS DO JOGO"}, {type="separator"},
-    {type="toggle", title="Passos + Som do Pulo", description="Substitui localmente os sons de caminhada/corrida e pulo pelos arquivos enviados. Ativado automaticamente ao executar o hub.", isOn=true, callback=setCustomGameSounds},
+    {type="toggle", title="Passos + Som do Pulo", description="Substitui localmente os sons de caminhada/corrida e pulo pelos arquivos enviados. Ativado automaticamente ao executar o hub.", isOn=true, callback=CustomAudio.setEnabled},
     {type="separator"},
     {type="label", title="PROGRESSO DOS OBJETOS"}, {type="separator"},
     {type="toggle", title="PC Progress", description="Progresso dos computadores.", callback=function(v) setTimerOption("PC",v); if v then scanProgressObjects() end end},
@@ -3771,9 +3777,8 @@ loadPage(1)
 -- Ativa os sons depois que a interface ja foi montada.
 -- A falha no carregamento dos arquivos nao pode interromper a UI.
 task.defer(function()
-    local ok, result = pcall(setCustomGameSounds, true)
+    local ok, result = pcall(CustomAudio.setEnabled, true)
     if not ok or result ~= true then
-        CustomGameSoundsEnabled = false
         State.Values["6:Passos + Som do Pulo"] = false
         warn("[WessH] Nao foi possivel ativar os sons personalizados: " .. tostring(result))
     else
