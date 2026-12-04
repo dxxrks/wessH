@@ -1213,6 +1213,7 @@ local function notify(message)
 end
 
 -- Sons personalizados globais (somente no cliente): passos e pulo de todos os jogadores.
+local setCustomGameSounds = (function()
 -- Os MP3 enviados sao gravados como assets locais do executor; nao alteram os arquivos do cliente Roblox.
 local CUSTOM_FOOTSTEP_FILE = "WessH_action_footsteps_plastic.mp3"
 local CUSTOM_JUMP_FILE = "WessH_action_jump.mp3"
@@ -1616,7 +1617,7 @@ local function stopWatchingCustomSounds()
     AudioSoundConnections = setmetatable({}, {__mode = "k"})
 end
 
-local function setCustomGameSounds(enabled)
+local function setCustomGameSoundsInternal(enabled)
     if enabled then
         if CustomGameSoundsEnabled then return true end
         local ok, err, footAsset, jumpAsset = prepareCustomAudioFiles()
@@ -1654,6 +1655,9 @@ Players.PlayerRemoving:Connect(function(plr)
     AudioPlayerConnections[plr] = nil
 end)
 
+
+return setCustomGameSoundsInternal
+end)()
 
 local function getCharacter(plr)
     return plr and plr.Character
