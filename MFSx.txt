@@ -2601,28 +2601,33 @@ local function updateGetupTimers()
         local ragdoll=stats and stats:FindFirstChild("Ragdoll")
         local actionProgress=stats and stats:FindFirstChild("ActionProgress")
         if TimerSettings.Getup and ragdoll and ragdoll.Value and actionProgress then
-            ensureGetupScreen()
-            local row=GetupScreenRows[plr]
-            if not row or not row.Parent then
-                row=Instance.new("TextLabel"); row.Name="Getup_"..plr.UserId; row.AnchorPoint=Vector2.new(1,1); row.Size=UDim2.fromOffset(190,26); row.BackgroundColor3=Color3.fromRGB(18,18,18); row.BackgroundTransparency=0.18; row.BorderSizePixel=0; row.Font=Enum.Font.GothamBold; row.TextSize=13; row.TextColor3=Color3.new(1,1,1); row.TextStrokeTransparency=0.7; row.Parent=GetupScreenGui
-                local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,5); corner.Parent=row
-                GetupScreenRows[plr]=row; updateGetupScreenRows()
-            end
-            local now=tick(); local realValue=math.clamp(tonumber(actionProgress.Value) or 0,0,1)
-            local track=GetupConnections[plr]
-            if type(track)~="table" then track={lastRealValue=realValue,lastRealTime=now,lastUpdateTime=0}; GetupConnections[plr]=track end
-            if now-(track.lastUpdateTime or 0)>=GetupTimerSettings.UpdateRate then
-                track.lastUpdateTime=now
-                if realValue~=track.lastRealValue then track.lastRealValue=realValue; track.lastRealTime=now end
-                local displayValue=realValue
-                if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then displayValue=math.min(1,realValue+((now-track.lastRealTime)/c)) end
-                local secondsLeft=(1-displayValue)*c
-                if secondsLeft<0 then row:Destroy(); GetupScreenRows[plr]=nil; GetupConnections[plr]=nil; updateGetupScreenRows()
-                else row.Text=string.format("%s  |  GETUP %.3fs",plr.DisplayName,secondsLeft); row.TextColor3=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor end
-            end
+            local char=plr.Character
+            local head=char and char:FindFirstChild("Head")
+            if head then
+                local gui=GetupBillboards[plr]
+                if gui and (not gui.Parent or gui.Adornee~=head) then removeBillboard(GetupBillboards,plr); gui=nil end
+                if not gui then
+                    local createdGui=makePlayerTimerBillboard(plr,"XelahotGetupTimer",4.5,24)
+                    gui=createdGui
+                    if gui then GetupBillboards[plr]=gui end
+                end
+                local label=gui and gui:FindFirstChild("Label")
+                local now=os.clock(); local realValue=math.clamp(tonumber(actionProgress.Value) or 0,0,1)
+                local track=GetupConnections[plr]
+                if type(track)~="table" then track={lastRealValue=realValue,lastRealTime=now,lastUpdateTime=0}; GetupConnections[plr]=track end
+                if now-(track.lastUpdateTime or 0)>=GetupTimerSettings.UpdateRate then
+                    track.lastUpdateTime=now
+                    if realValue~=track.lastRealValue then track.lastRealValue=realValue; track.lastRealTime=now end
+                    local displayValue=realValue
+                    if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then displayValue=math.min(1,realValue+((now-track.lastRealTime)/c)) end
+                    local secondsLeft=(1-displayValue)*c
+                    if secondsLeft<=0 then removeBillboard(GetupBillboards,plr); GetupConnections[plr]=nil
+                    elseif label then label.Text=string.format("GETUP %.3fs",secondsLeft); label.TextColor3=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor end
+                end
+            else removeBillboard(GetupBillboards,plr) end
         else
-            local row=GetupScreenRows[plr]; if row then row:Destroy(); GetupScreenRows[plr]=nil end
-            GetupConnections[plr]=nil; updateGetupScreenRows()
+            removeBillboard(GetupBillboards,plr)
+            GetupConnections[plr]=nil
         end
     end
 end
@@ -2664,10 +2669,10 @@ end
 local function ensureRunnerScreen()
     if RunnerScreenGui and RunnerScreenGui.Parent then return end
     RunnerScreenGui=Instance.new("ScreenGui"); RunnerScreenGui.Name="XelahotRunnerScreen"; RunnerScreenGui.ResetOnSpawn=false; RunnerScreenGui.IgnoreGuiInset=true; RunnerScreenGui.DisplayOrder=1200; RunnerScreenGui.Parent=playerGui
-    RunnerScreenFrame=Instance.new("Frame"); RunnerScreenFrame.Name="RunnerPanel"; RunnerScreenFrame.AnchorPoint=Vector2.new(0.5,0.5); RunnerScreenFrame.Position=UDim2.fromScale(0.5,0.88); RunnerScreenFrame.Size=UDim2.fromOffset(250,42); RunnerScreenFrame.BackgroundColor3=Color3.fromRGB(18,18,18); RunnerScreenFrame.BackgroundTransparency=0.15; RunnerScreenFrame.BorderSizePixel=0; RunnerScreenFrame.Parent=RunnerScreenGui
-    local corner=Instance.new("UICorner"); corner.CornerRadius=UDim.new(0,7); corner.Parent=RunnerScreenFrame
+    RunnerScreenFrame=Instance.new("Frame"); RunnerScreenFrame.Name="RunnerPanel"; RunnerScreenFrame.AnchorPoint=Vector2.new(0.5,0.5); RunnerScreenFrame.Position=UDim2.fromScale(0.5,0.88); RunnerScreenFrame.Size=UDim2.fromOffset(250,42); RunnerScreenFrame.BackgroundTransparency=1; RunnerScreenFrame.BorderSizePixel=0; RunnerScreenFrame.Parent=RunnerScreenGui
+    
     RunnerScreenText=Instance.new("TextLabel"); RunnerScreenText.BackgroundTransparency=1; RunnerScreenText.Position=UDim2.fromOffset(8,2); RunnerScreenText.Size=UDim2.new(1,-16,0,19); RunnerScreenText.Font=Enum.Font.GothamBold; RunnerScreenText.TextSize=13; RunnerScreenText.TextColor3=Color3.new(1,1,1); RunnerScreenText.Text="RUNNER 0%"; RunnerScreenText.Parent=RunnerScreenFrame
-    local track=Instance.new("Frame"); track.Position=UDim2.fromOffset(8,25); track.Size=UDim2.new(1,-16,0,9); track.BackgroundColor3=Color3.fromRGB(55,55,55); track.BorderSizePixel=0; track.Parent=RunnerScreenFrame
+    local track=Instance.new("Frame"); track.Position=UDim2.fromOffset(8,25); track.Size=UDim2.new(1,-16,0,9); track.BackgroundTransparency=1; track.BorderSizePixel=0; track.Parent=RunnerScreenFrame
     local tc=Instance.new("UICorner"); tc.CornerRadius=UDim.new(1,0); tc.Parent=track
     RunnerScreenFill=Instance.new("Frame"); RunnerScreenFill.Size=UDim2.new(0,0,1,0); RunnerScreenFill.BackgroundColor3=Color3.fromRGB(70,190,255); RunnerScreenFill.BorderSizePixel=0; RunnerScreenFill.Parent=track
     local fc=Instance.new("UICorner"); fc.CornerRadius=UDim.new(1,0); fc.Parent=RunnerScreenFill
@@ -2717,8 +2722,8 @@ local function setTimerOption(option,value)
     elseif option=="Health" and not value then
         for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     elseif option=="Getup" and not value then
-        for _,row in pairs(GetupScreenRows) do if row then row:Destroy() end end
-        GetupScreenRows={}; GetupConnections={}
+        for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+        GetupConnections={}
     elseif option=="Runner" and not value then
         if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
         RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil
@@ -2802,7 +2807,6 @@ end)
 Players.PlayerRemoving:Connect(function(plr)
     removeBillboard(HealthBillboards,plr)
     removeBillboard(GetupBillboards,plr)
-    if GetupScreenRows[plr] then GetupScreenRows[plr]:Destroy(); GetupScreenRows[plr]=nil; updateGetupScreenRows() end
     removeBillboard(RunnerBillboards,plr)
     removeWalkspeedBillboard(plr)
     GetupConnections[plr]=nil
@@ -2859,7 +2863,31 @@ addPage(15, {
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
+-- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
+-- Brightness/Contrast fornecem uma curva aproximada, com 1.00 como neutro.
+local GammaCorrection = Lighting:FindFirstChild("WessH_GammaCalibration")
+if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
+    GammaCorrection=Instance.new("ColorCorrectionEffect")
+    GammaCorrection.Name="WessH_GammaCalibration"
+    GammaCorrection.Parent=Lighting
+end
+GammaCorrection.Enabled=true
+local GammaValue=1
+local function applyGammaCalibration(value)
+    GammaValue=math.clamp(tonumber(value) or 1,0.5,2.0)
+    local adjustment=GammaValue-1
+    GammaCorrection.Brightness=math.clamp(adjustment*0.28,-0.14,0.28)
+    GammaCorrection.Contrast=math.clamp(-adjustment*0.18,-0.18,0.09)
+    GammaCorrection.Saturation=0
+    GammaCorrection.TintColor=Color3.new(1,1,1)
+end
+applyGammaCalibration(1)
+
 addPage(2, {
+    {type="label", title="CALIBRACAO DE VIDEO"},
+    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. 1.00 e o padrao; aproximacao local do calibrador do Windows.", defaultValue=1,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="invoke", title="Resetar gama", description="Volta a calibragem neutra.", callback=function() applyGammaCalibration(1) end},
+    {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
     {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
