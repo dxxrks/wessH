@@ -86,7 +86,6 @@ local screenGui = create("ScreenGui", {
 local State = {
     Pages = {},
     CurrentPage = 1,
-    PageHistory = {},
     MenuItems = {},
     Values = {},
     LoadPage = nil,
@@ -176,7 +175,7 @@ menuBorders.Bottom = makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.b
 create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Bottom)
 
 -- RGB contínuo nas bordas externas da interface.
-local UiRgbEnabled = false
+local UiRgbEnabled = true
 local rgbBorderConnection
 rgbBorderConnection = game:GetService("RunService").RenderStepped:Connect(function()
     if not screenGui.Parent then
@@ -890,17 +889,11 @@ local function clearScroll()
     end
 end
 
-local function loadPage(pageNumber, fromBack)
+local function loadPage(pageNumber)
     local page = State.Pages[pageNumber]
     if not page then
         warn("[XelahotUI] Pagina inexistente: " .. tostring(pageNumber))
         return
-    end
-
-    -- Guarda a página atual para que a seta funcione como Voltar do celular.
-    -- O histórico só é alterado em navegação normal, nunca ao voltar.
-    if not fromBack and State.CurrentPage ~= pageNumber then
-        table.insert(State.PageHistory, State.CurrentPage)
     end
 
     State.CurrentPage = pageNumber
@@ -1007,17 +1000,8 @@ end
 
 closeBtn.Activated:Connect(closeMenu)
 backBtn.Activated:Connect(function()
-    while #State.PageHistory > 0 do
-        local previousPage = table.remove(State.PageHistory)
-        if State.Pages[previousPage] then
-            loadPage(previousPage, true)
-            return
-        end
-    end
-
-    -- Sem histórico, volta à página inicial como último recurso.
     if State.CurrentPage ~= 1 then
-        loadPage(1, true)
+        loadPage(1)
     end
 end)
 
@@ -2635,9 +2619,8 @@ local function updateGetupScreenRows()
     ensureGetupScreen()
     table.sort(ordered,function(a,b) return a.player.Name<b.player.Name end)
     for i,item in ipairs(ordered) do
-        item.row.AnchorPoint=Vector2.new(1,1)
-        item.row.TextXAlignment=Enum.TextXAlignment.Right
-        item.row.Position=UDim2.new(1,-18,1,-(18+((i-1)*27)))
+        item.row.AnchorPoint=Vector2.new(0,1)
+        item.row.Position=UDim2.new(0,18,1,-(18+((i-1)*27)))
     end
 end
 local function updateGetupTimers()
@@ -2885,7 +2868,6 @@ Players.PlayerRemoving:Connect(function(plr)
     end
 end)
 
-do
 -- Name Hider / Visual: altera apenas a interface local de nomes do jogo.
 -- Nao envia remotes e nao modifica dados reais de conta/servidor.
 local NameVisual = {
@@ -3026,25 +3008,6 @@ local function clearTargetVisual()
     end
 end
 
-
-addPage(16, {
-    {type="label", title="MEU VISUAL"},
-    {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
-    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="separator"},
-    {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
-    {type="textfield", title="Username exato do jogador", defaultValue="", callback=function(v) NameVisual.TargetName=v; if NameVisual.Enabled then restoreNameVisual(); updateNameVisual() end end},
-    {type="textfield", title="Nick visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetDisplayName=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Nivel visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Tag / rank do jogador", description="None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.TargetRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Icon ID do jogador", defaultValue="", callback=function(v) NameVisual.TargetIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="invoke", title="Limpar visual do jogador", description="Remove as alteracoes personalizadas do jogador selecionado.", callback=clearTargetVisual},
-})
-end
-
 -- Navegacao por categorias: cada recurso e sua customizacao ficam agrupados.
 -- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
@@ -3066,7 +3029,7 @@ addPage(1, {
     {type="page", title="Profiles", targetPage=14},
     {type="separator"},
     {type="label", title="PERSONALIZAÇÃO DA UI"},
-    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v end},
+    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=true, callback=function(v) UiRgbEnabled=v end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
     {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
     {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=100, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
@@ -3085,6 +3048,22 @@ addPage(15, {
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
+addPage(16, {
+    {type="label", title="MEU VISUAL"},
+    {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
+    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="separator"},
+    {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
+    {type="textfield", title="Username exato do jogador", defaultValue="", callback=function(v) NameVisual.TargetName=v; if NameVisual.Enabled then restoreNameVisual(); updateNameVisual() end end},
+    {type="textfield", title="Nick visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetDisplayName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Nivel visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Tag / rank do jogador", description="None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.TargetRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Icon ID do jogador", defaultValue="", callback=function(v) NameVisual.TargetIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="invoke", title="Limpar visual do jogador", description="Remove as alteracoes personalizadas do jogador selecionado.", callback=clearTargetVisual},
+})
 
 -- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
 -- Brightness/Contrast fornecem uma curva aproximada, com 1.00 como neutro.
@@ -3094,22 +3073,39 @@ if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
     GammaCorrection.Name="WessH_GammaCalibration"
     GammaCorrection.Parent=Lighting
 end
-GammaCorrection.Enabled=true
+-- O efeito permanece DESLIGADO ao iniciar o hub. A gama so e aplicada
+-- depois que o usuario ativar o toggle "Gama ativada".
+GammaCorrection.Enabled=false
 local GammaValue=1.37
+local GammaEnabled=false
+
 local function applyGammaCalibration(value)
-    GammaValue=math.clamp(tonumber(value) or 1,0.5,2.0)
+    GammaValue=math.clamp(tonumber(value) or 1.37,0.5,2.0)
+    if not GammaEnabled then
+        return
+    end
     local adjustment=GammaValue-1
     GammaCorrection.Brightness=math.clamp(adjustment*0.28,-0.14,0.28)
     GammaCorrection.Contrast=math.clamp(-adjustment*0.18,-0.18,0.09)
     GammaCorrection.Saturation=0
     GammaCorrection.TintColor=Color3.new(1,1,1)
 end
-applyGammaCalibration(1.37)
+
+local function setGammaEnabled(enabled)
+    GammaEnabled = enabled == true
+    if GammaEnabled then
+        applyGammaCalibration(GammaValue)
+        GammaCorrection.Enabled=true
+    else
+        GammaCorrection.Enabled=false
+    end
+end
 
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
-    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. 1.00 e o padrao; aproximacao local do calibrador do Windows.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
-    {type="invoke", title="Resetar gama", description="Volta a calibragem neutra.", callback=function() applyGammaCalibration(1) end},
+    {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste de gama. Ao executar o hub, esta opcao inicia desligada.", isOn=false, callback=setGammaEnabled},
+    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se a gama estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
@@ -3169,7 +3165,7 @@ local function arrayToColor(a, fallback)
     return fallback
 end
 local function buildConfig()
-    local cfg={version=3,timers={},esp={},progress={},features={},movement={},crosshair={},ui={},visual={}}
+    local cfg={version=2,timers={},esp={},progress={},features={},movement={},crosshair={}}
     for k,v in pairs(TimerSettings) do if type(v)=="boolean" or type(v)=="number" then cfg.timers[k]=v end end
     for k,v in pairs(ESPConfig) do cfg.esp[k]=typeof(v)=="Color3" and colorToArray(v) or v end
     for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={Text=colorToArray(style.Text),Fill=colorToArray(style.Fill),Background=colorToArray(style.Background)} end
@@ -3177,15 +3173,6 @@ local function buildConfig()
     cfg.getup={WhenToHit=GetupTimerSettings.WhenToHit,SmoothMode=GetupTimerSettings.SmoothMode,UpdateRate=GetupTimerSettings.UpdateRate}
     cfg.movement={Speed=CurrentSpeed,Jump=CurrentJump}
     cfg.crosshair={Size=CrosshairSize,Gap=CrosshairGap,Thickness=CrosshairThickness}
-    cfg.visual.gamma=GammaValue
-    -- Guarda os valores reais dos controles, inclusive os que ficam em outras paginas.
-    -- Assim o estado visual da UI pode ser reconstruido depois de carregar o perfil.
-    for key,value in pairs(State.Values) do
-        local valueType=typeof(value)
-        if valueType=="boolean" or valueType=="number" or valueType=="string" then
-            cfg.ui[key]=value
-        end
-    end
     return cfg
 end
 local function saveConfig(name)
@@ -3222,32 +3209,6 @@ local function loadConfig(name)
     for k,v in pairs(cfg.features or {}) do if FeatureState[k]~=nil then FeatureState[k]=v end end
     if cfg.movement then CurrentSpeed=tonumber(cfg.movement.Speed) or CurrentSpeed; CurrentJump=tonumber(cfg.movement.Jump) or CurrentJump end
     if cfg.crosshair then CrosshairSize=tonumber(cfg.crosshair.Size) or CrosshairSize; CrosshairGap=tonumber(cfg.crosshair.Gap) or CrosshairGap; CrosshairThickness=tonumber(cfg.crosshair.Thickness) or CrosshairThickness end
-    if cfg.visual and cfg.visual.gamma~=nil then
-        applyGammaCalibration(cfg.visual.gamma)
-        State.Values["2:Ajustar gama"]=GammaValue
-    end
-    -- Restaura os valores dos controles por chave de pagina + titulo.
-    -- Isso faz toggles, sliders e campos aparecerem com o estado salvo ao abrir cada pagina.
-    if type(cfg.ui)=="table" then
-        for key,value in pairs(cfg.ui) do
-            if type(key)=="string" and (type(value)=="boolean" or type(value)=="number" or type(value)=="string") then
-                State.Values[key]=value
-            end
-        end
-    end
-    local visiblePrefix=tostring(State.CurrentPage)..":"
-    for key,item in pairs(State.MenuItems) do
-        local saved=State.Values[key]
-        -- Atualiza apenas os controles atualmente montados; os de outras paginas
-        -- serao reconstruidos com State.Values quando o usuario navegar ate elas.
-        if key:sub(1,#visiblePrefix)==visiblePrefix and saved~=nil then
-            if item.type=="toggle" and item.setState then
-                item.setState(saved==true)
-            elseif (item.type=="slider" or item.type=="textfield") and item.setValue then
-                item.setValue(saved)
-            end
-        end
-    end
     TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
     for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
     if FeatureState.SpeedEnabled or FeatureState.JumpEnabled then setMovement() end
