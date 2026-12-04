@@ -2584,16 +2584,44 @@ local function ensureGetupScreen()
     GetupScreenGui.Name="XelahotGetupScreen"
     GetupScreenGui.ResetOnSpawn=false; GetupScreenGui.IgnoreGuiInset=true; GetupScreenGui.DisplayOrder=1200; GetupScreenGui.Parent=playerGui
 end
+local function setGetupScreenRow(plr, secondsLeft, color)
+    ensureGetupScreen()
+    local row=GetupScreenRows[plr]
+    if not row or not row.Parent then
+        row=Instance.new("TextLabel")
+        row.Name="Getup_"..plr.UserId
+        row.Size=UDim2.fromOffset(270,24)
+        row.BackgroundTransparency=1
+        row.Font=Enum.Font.GothamBold
+        row.TextSize=14
+        row.TextXAlignment=Enum.TextXAlignment.Left
+        row.TextStrokeTransparency=0
+        row.TextStrokeColor3=Color3.new(0,0,0)
+        row.Parent=GetupScreenGui
+        GetupScreenRows[plr]=row
+    end
+    row.Text=string.format("%s — %.3fs",plr.DisplayName or plr.Name,secondsLeft)
+    row.TextColor3=color
+end
+local function removeGetupScreenRow(plr)
+    local row=GetupScreenRows[plr]
+    if row then row:Destroy(); GetupScreenRows[plr]=nil end
+end
 local function updateGetupScreenRows()
     local ordered={}
-    for plr,row in pairs(GetupScreenRows) do if row and row.Parent then table.insert(ordered,{player=plr,row=row}) end end
+    for plr,row in pairs(GetupScreenRows) do
+        if row and row.Parent then table.insert(ordered,{player=plr,row=row}) end
+    end
     if #ordered==0 then
         if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
         return
     end
     ensureGetupScreen()
     table.sort(ordered,function(a,b) return a.player.Name<b.player.Name end)
-    for i,item in ipairs(ordered) do item.row.Position=UDim2.new(1,-12,1,-(18+(i*30))) end
+    for i,item in ipairs(ordered) do
+        item.row.AnchorPoint=Vector2.new(0,1)
+        item.row.Position=UDim2.new(0,18,1,-(18+((i-1)*27)))
+    end
 end
 local function updateGetupTimers()
     for _,plr in ipairs(Players:GetPlayers()) do
@@ -2621,15 +2649,27 @@ local function updateGetupTimers()
                     local displayValue=realValue
                     if GetupTimerSettings.SmoothMode and TimerSettings.SmoothGetup then displayValue=math.min(1,realValue+((now-track.lastRealTime)/c)) end
                     local secondsLeft=(1-displayValue)*c
-                    if secondsLeft<=0 then removeBillboard(GetupBillboards,plr); GetupConnections[plr]=nil
-                    elseif label then label.Text=string.format("GETUP %.3fs",secondsLeft); label.TextColor3=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor end
+                    if secondsLeft<=0 then
+                        removeBillboard(GetupBillboards,plr)
+                        removeGetupScreenRow(plr)
+                        GetupConnections[plr]=nil
+                    else
+                        local timerColor=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor
+                        if label then label.Text=string.format("%.3fs",secondsLeft); label.TextColor3=timerColor end
+                        setGetupScreenRow(plr,secondsLeft,timerColor)
+                    end
                 end
-            else removeBillboard(GetupBillboards,plr) end
+            else
+                removeBillboard(GetupBillboards,plr)
+                removeGetupScreenRow(plr)
+            end
         else
             removeBillboard(GetupBillboards,plr)
+            removeGetupScreenRow(plr)
             GetupConnections[plr]=nil
         end
     end
+    updateGetupScreenRows()
 end
 
 local function removeWalkspeedBillboard(plr)
@@ -2723,6 +2763,8 @@ local function setTimerOption(option,value)
         for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     elseif option=="Getup" and not value then
         for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+        for plr in pairs(GetupScreenRows) do removeGetupScreenRow(plr) end
+        if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
         GetupConnections={}
     elseif option=="Runner" and not value then
         if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
@@ -2757,6 +2799,7 @@ task.spawn(function()
     stopHeadstart(); clearProgressBillboards()
     for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
+    for plr in pairs(GetupScreenRows) do removeGetupScreenRow(plr) end
     if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
     if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
     for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
@@ -2807,6 +2850,7 @@ end)
 Players.PlayerRemoving:Connect(function(plr)
     removeBillboard(HealthBillboards,plr)
     removeBillboard(GetupBillboards,plr)
+    removeGetupScreenRow(plr)
     removeBillboard(RunnerBillboards,plr)
     removeWalkspeedBillboard(plr)
     GetupConnections[plr]=nil
@@ -3147,7 +3191,7 @@ addPage(6, {
     {type="page", title="Personalizar Door Progress", targetPage=13},
     {type="toggle", title="Exit Progress", description="Progresso das saídas.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
     {type="separator"}, {type="label", title="TIMERS DE JOGADORES"}, {type="separator"},
-    {type="toggle", title="Getup Timer", description="Tempo de recuperação com nome do jogador no canto inferior direito.", callback=function(v) setTimerOption("Getup",v) end},
+    {type="toggle", title="Getup Timer", description="Segundos acima do jogador e nome + tempo no canto inferior esquerdo.", callback=function(v) setTimerOption("Getup",v) end},
     {type="toggle", title="Health Timer", callback=function(v) setTimerOption("Health",v) end},
     {type="toggle", title="Walkspeed Detector", callback=function(v) setTimerOption("Walkspeed",v) end},
     {type="separator"}, {type="label", title="TIMER DA FERA / PARTIDA"}, {type="separator"},
