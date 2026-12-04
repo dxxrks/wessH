@@ -1604,6 +1604,64 @@ local NoFogConnection = nil
 local BlackFogAtmospheres = {}
 local BlackFogConnection = nil
 local BlackFogSavedColor = Lighting.FogColor
+local BlackFogSkies = {}
+local BlackFogSkyConnections = {}
+local BlackFogCreatedSky = nil
+local BlackSkyAsset = nil
+local BlackSkyFaces = {"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"}
+
+-- Cria uma textura PNG preta local e a registra como asset do executor.
+-- Isso permite preencher as seis faces sem depender de um ID publicado no Roblox.
+local function getBlackSkyAsset()
+    if BlackSkyAsset then return BlackSkyAsset end
+    if type(writefile) ~= "function" then
+        warn("[WessH] Blackfog: Delta nao disponibilizou writefile; nao foi possivel criar a textura preta.")
+        return nil
+    end
+    local bytes = string.char(137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,2,0,0,0,253,212,154,115,0,0,0,11,73,68,65,84,120,156,99,96,64,6,0,0,14,0,1,169,145,115,177,0,0,0,0,73,69,78,68,174,66,96,130)
+    local path = "WessH_BlackSky.png"
+    local okWrite = pcall(writefile, path, bytes)
+    if not okWrite then
+        warn("[WessH] Blackfog: falha ao gravar a textura preta local.")
+        return nil
+    end
+    local getter = type(getcustomasset) == "function" and getcustomasset or (type(getsynasset) == "function" and getsynasset or nil)
+    if not getter then
+        warn("[WessH] Blackfog: Delta nao disponibilizou getcustomasset/getsynasset; as seis faces nao podem receber a textura local.")
+        return nil
+    end
+    local okAsset, asset = pcall(getter, path)
+    if okAsset and type(asset) == "string" and asset ~= "" then
+        BlackSkyAsset = asset
+        return BlackSkyAsset
+    end
+    warn("[WessH] Blackfog: o executor nao conseguiu registrar a textura preta local.")
+    return nil
+end
+
+local function applyBlackFogSky(obj)
+    if not obj or not obj:IsA("Sky") then return end
+    local asset = getBlackSkyAsset()
+    if not asset then return end
+    if not BlackFogSkies[obj] then
+        local saved = {}
+        for _, property in ipairs(BlackSkyFaces) do saved[property] = obj[property] end
+        BlackFogSkies[obj] = saved
+        local connections = {}
+        for _, property in ipairs(BlackSkyFaces) do
+            connections[#connections + 1] = obj:GetPropertyChangedSignal(property):Connect(function()
+                if FeatureState.BlackFog and obj.Parent and obj[property] ~= asset then
+                    pcall(function() obj[property] = asset end)
+                end
+            end)
+        end
+        BlackFogSkyConnections[obj] = connections
+    end
+    for _, property in ipairs(BlackSkyFaces) do
+        if obj[property] ~= asset then pcall(function() obj[property] = asset end) end
+    end
+end
+
 local function applyBlackFogAtmosphere(obj)
     if not obj or not obj:IsA("Atmosphere") then return end
     if not BlackFogAtmospheres[obj] then
@@ -1620,21 +1678,54 @@ local function applyBlackFogAtmosphere(obj)
         obj.Glare = 0
     end)
 end
+
 local function setBlackFog(enabled)
+    if FeatureState.BlackFog == enabled then return end
     FeatureState.BlackFog = enabled
     if enabled then
         BlackFogSavedColor = Lighting.FogColor
         Lighting.FogColor = Color3.new(0, 0, 0)
-        for _, obj in ipairs(Lighting:GetDescendants()) do applyBlackFogAtmosphere(obj) end
+        for _, obj in ipairs(Lighting:GetDescendants()) do
+            if obj:IsA("Sky") then applyBlackFogSky(obj) end
+            if obj:IsA("Atmosphere") then applyBlackFogAtmosphere(obj) end
+        end
+        if not Lighting:FindFirstChildOfClass("Sky") then
+            local sky = Instance.new("Sky")
+            sky.Name = "WessH_BlackFogSky"
+            BlackFogCreatedSky = sky
+            sky.Parent = Lighting
+            applyBlackFogSky(sky)
+        end
         if BlackFogConnection then BlackFogConnection:Disconnect() end
         BlackFogConnection = Lighting.DescendantAdded:Connect(function(obj)
-            if FeatureState.BlackFog then task.defer(applyBlackFogAtmosphere, obj) end
+            if FeatureState.BlackFog then
+                task.defer(function()
+                    if not FeatureState.BlackFog or not obj.Parent then return end
+                    if obj:IsA("Sky") then applyBlackFogSky(obj) end
+                    if obj:IsA("Atmosphere") then applyBlackFogAtmosphere(obj) end
+                end)
+            end
         end)
     else
         if BlackFogConnection then BlackFogConnection:Disconnect(); BlackFogConnection = nil end
         Lighting.FogColor = BlackFogSavedColor
+        for sky, props in pairs(BlackFogSkies) do
+            local connections = BlackFogSkyConnections[sky]
+            if connections then
+                for _, connection in ipairs(connections) do pcall(function() connection:Disconnect() end) end
+            end
+            if sky then
+                for property, value in pairs(props) do pcall(function() sky[property] = value end) end
+            end
+            BlackFogSkyConnections[sky] = nil
+            BlackFogSkies[sky] = nil
+        end
+        if BlackFogCreatedSky then
+            pcall(function() BlackFogCreatedSky:Destroy() end)
+            BlackFogCreatedSky = nil
+        end
         for atmosphere, props in pairs(BlackFogAtmospheres) do
-            if atmosphere and atmosphere.Parent then
+            if atmosphere then
                 for property, value in pairs(props) do
                     pcall(function() atmosphere[property] = value end)
                 end
@@ -2764,7 +2855,7 @@ addPage(15, {
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
-    {type="toggle", title="Blackfog", description="Deixa FogColor e Atmosphere pretos; restaura os valores originais ao desligar.", callback=AdvancedFeatures.setBlackFog},
+    {type="toggle", title="Blackfog", description="Aplica textura preta nas seis faces do ceu em tempo real; restaura ao desligar.", callback=AdvancedFeatures.setBlackFog},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
