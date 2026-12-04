@@ -2488,6 +2488,7 @@ local TimerSettings = {
 local ProgressStyle = {
     computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
     door={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(80,220,120),Background=Color3.fromRGB(25,25,25)},
+    runner={Label="RUNNER",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
 }
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
@@ -2495,7 +2496,7 @@ local ProgressAttachments = {}
 local HealthBillboards = {}
 local GetupBillboards = {}
 local RunnerBillboards = {}
-local RunnerScreenGui, RunnerScreenFrame, RunnerScreenFill, RunnerScreenText
+local RunnerScreenGui, RunnerScreenFrame, RunnerScreenFill, RunnerScreenText, RunnerScreenTrack, RunnerScreenOutline
 local GetupScreenGui, GetupScreenRows = nil, {}
 local WalkspeedBillboards = {}
 local WalkspeedLastPosition = {}
@@ -3180,24 +3181,27 @@ local function ensureRunnerScreen()
     RunnerScreenGui=Instance.new("ScreenGui"); RunnerScreenGui.Name="XelahotRunnerScreen"; RunnerScreenGui.ResetOnSpawn=false; RunnerScreenGui.IgnoreGuiInset=true; RunnerScreenGui.DisplayOrder=1200; RunnerScreenGui.Parent=playerGui
     RunnerScreenFrame=Instance.new("Frame"); RunnerScreenFrame.Name="RunnerPanel"; RunnerScreenFrame.AnchorPoint=Vector2.new(0.5,0.5); RunnerScreenFrame.Position=UDim2.fromScale(0.5,0.88); RunnerScreenFrame.Size=UDim2.fromOffset(250,42); RunnerScreenFrame.BackgroundTransparency=1; RunnerScreenFrame.BorderSizePixel=0; RunnerScreenFrame.Parent=RunnerScreenGui
     
-    RunnerScreenText=Instance.new("TextLabel"); RunnerScreenText.BackgroundTransparency=1; RunnerScreenText.Position=UDim2.fromOffset(8,2); RunnerScreenText.Size=UDim2.new(1,-16,0,19); RunnerScreenText.Font=Enum.Font.GothamBold; RunnerScreenText.TextSize=13; RunnerScreenText.TextColor3=Color3.new(1,1,1); RunnerScreenText.Text="RUNNER 0%"; RunnerScreenText.Parent=RunnerScreenFrame
-    local track=Instance.new("Frame"); track.Position=UDim2.fromOffset(8,25); track.Size=UDim2.new(1,-16,0,9); track.BackgroundTransparency=1; track.BorderSizePixel=0; track.Parent=RunnerScreenFrame
-    local tc=Instance.new("UICorner"); tc.CornerRadius=UDim.new(1,0); tc.Parent=track
-    RunnerScreenFill=Instance.new("Frame"); RunnerScreenFill.Size=UDim2.new(0,0,1,0); RunnerScreenFill.BackgroundColor3=Color3.fromRGB(70,190,255); RunnerScreenFill.BorderSizePixel=0; RunnerScreenFill.Parent=track
+    RunnerScreenText=Instance.new("TextLabel"); RunnerScreenText.BackgroundTransparency=1; RunnerScreenText.Position=UDim2.fromOffset(8,2); RunnerScreenText.Size=UDim2.new(1,-16,0,19); RunnerScreenText.Font=Enum.Font.GothamBold; RunnerScreenText.TextSize=13; RunnerScreenText.TextColor3=Color3.new(1,1,1); RunnerScreenText.Text=tostring(ProgressStyle.runner.Label).." 0%"; RunnerScreenText.Parent=RunnerScreenFrame
+    RunnerScreenTrack=Instance.new("Frame"); RunnerScreenTrack.Name="RunnerTrack"; RunnerScreenTrack.Position=UDim2.fromOffset(8,25); RunnerScreenTrack.Size=UDim2.new(1,-16,0,9); RunnerScreenTrack.BackgroundTransparency=1; RunnerScreenTrack.BorderSizePixel=0; RunnerScreenTrack.Parent=RunnerScreenFrame
+    local tc=Instance.new("UICorner"); tc.CornerRadius=UDim.new(1,0); tc.Parent=RunnerScreenTrack
+    RunnerScreenOutline=Instance.new("UIStroke"); RunnerScreenOutline.Color=ProgressStyle.runner.Outline; RunnerScreenOutline.Thickness=1.5; RunnerScreenOutline.Transparency=0; RunnerScreenOutline.Parent=RunnerScreenTrack
+    RunnerScreenFill=Instance.new("Frame"); RunnerScreenFill.Size=UDim2.new(0,0,1,0); RunnerScreenFill.BackgroundColor3=ProgressStyle.runner.Fill; RunnerScreenFill.BorderSizePixel=0; RunnerScreenFill.Parent=RunnerScreenTrack
     local fc=Instance.new("UICorner"); fc.CornerRadius=UDim.new(1,0); fc.Parent=RunnerScreenFill
 end
 local function updateRunnerTimer()
     local beast
     for _,plr in ipairs(Players:GetPlayers()) do local char=plr.Character; if char and char:FindFirstChild("BeastPowers") then beast=plr; break end end
-    if not TimerSettings.Runner or not beast then if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end; RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; return end
+    if not TimerSettings.Runner or not beast then if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end; RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil; return end
     local powers=beast.Character and beast.Character:FindFirstChild("BeastPowers")
     local valueObj=powers and powers:FindFirstChildOfClass("NumberValue")
     if not valueObj then return end
     local v=math.clamp(tonumber(valueObj.Value) or 0,0,1)
     LastRunnerValues[beast.UserId]=v
     ensureRunnerScreen()
-    RunnerScreenText.Text=string.format("RUNNER  %.1f%%",v*100)
+    RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(ProgressStyle.runner.Label),v*100)
     RunnerScreenFill.Size=UDim2.new(v,0,1,0)
+    RunnerScreenFill.BackgroundColor3=ProgressStyle.runner.Fill
+    if RunnerScreenOutline then RunnerScreenOutline.Color=ProgressStyle.runner.Outline end
 end
 
 local function stopHeadstart()
@@ -3237,7 +3241,7 @@ local function setTimerOption(option,value)
         GetupConnections={}
     elseif option=="Runner" and not value then
         if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
-        RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil
+        RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil
         for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     elseif option=="Walkspeed" and not value then
         for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
@@ -3271,6 +3275,7 @@ task.spawn(function()
     for plr in pairs(GetupScreenRows) do removeGetupScreenRow(plr) end
     if GetupScreenGui then GetupScreenGui:Destroy(); GetupScreenGui=nil end
     if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
+    RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil
     for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
 end)
@@ -3414,7 +3419,7 @@ local function updateNameVisual()
     if now - NameVisual.LastUpdate < NameVisual.UpdateInterval then return end
     NameVisual.LastUpdate = now
     local namesFrame = findPlayerNamesFrame()
-    if not namesFrame then return end
+    if namesFrame then
     for _, plr in ipairs(Players:GetPlayers()) do
         local newName, newLevel, newIcon = getVisualTargetData(plr)
         if newName then
@@ -3450,6 +3455,52 @@ local function updateNameVisual()
                 end
             end
         end
+    end
+    end
+    -- Replica o nick visual em outros campos locais que exibem somente o nome:
+    -- lista, overheads e HUDs presentes no PlayerGui/personagem. O texto-base
+    -- sempre vem do original salvo, permitindo trocar o nick varias vezes.
+    local ownNames = {player.Name}
+    if player.DisplayName and player.DisplayName ~= player.Name then table.insert(ownNames, player.DisplayName) end
+    local function replacePlainText(source, needle, replacement)
+        if needle == "" then return source end
+        local pieces, cursor = {}, 1
+        while true do
+            local first, last = string.find(source, needle, cursor, true)
+            if not first then
+                table.insert(pieces, string.sub(source, cursor))
+                break
+            end
+            table.insert(pieces, string.sub(source, cursor, first - 1))
+            table.insert(pieces, replacement)
+            cursor = last + 1
+        end
+        return table.concat(pieces)
+    end
+    local function updateNameLabel(obj)
+        if not obj or not obj:IsA("TextLabel") then return end
+        local ancestor = obj.Parent
+        while ancestor and ancestor ~= playerGui do
+            if string.find(string.lower(ancestor.Name), "chat", 1, true) then return end
+            ancestor = ancestor.Parent
+        end
+        local record = NameVisual.Originals[obj]
+        local baseText = record and record.Text ~= nil and record.Text or obj.Text
+        if type(baseText) ~= "string" then return end
+        local changedText = baseText
+        local replacement = NameVisual.MyName ~= "" and NameVisual.MyName or player.Name
+        for _, sourceName in ipairs(ownNames) do
+            changedText = replacePlainText(changedText, sourceName, replacement)
+        end
+        if changedText ~= baseText then
+            saveVisualOriginal(obj, "Text")
+            obj.Text = changedText
+        end
+    end
+    for _, obj in ipairs(playerGui:GetDescendants()) do updateNameLabel(obj) end
+    local ownCharacter = player.Character
+    if ownCharacter then
+        for _, obj in ipairs(ownCharacter:GetDescendants()) do updateNameLabel(obj) end
     end
 end
 
@@ -3869,6 +3920,7 @@ addPage(6, {
     {type="toggle", title="Headstart Tracker", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
     {type="separator"}, {type="label", title="AJUSTES DOS TIMERS"}, {type="separator"},
     {type="page", title="Personalizações dos Timers", targetPage=9},
+    {type="page", title="Personalizar Runner", targetPage=17},
     {type="invoke", title="Rescan Progress Objects", callback=scanProgressObjects},
 })
 
@@ -3937,6 +3989,13 @@ addPage(9, {
     {type="toggle", title="Smooth Getup Timer", description="Interpola a contagem entre atualizações replicadas.", isOn=true, callback=function(v) TimerSettings.SmoothGetup=v; GetupTimerSettings.SmoothMode=v end},
     {type="slider", title="Getup Hit Window", defaultValue=0.30,minValue=0.05,maxValue=2,isFloating=true,callback=function(v) TimerSettings.GetupWindow=v; GetupTimerSettings.WhenToHit=v end},
     {type="slider", title="Getup Update Rate (ms)", defaultValue=10,minValue=10,maxValue=200,callback=function(v) TimerSettings.UpdateRate=v/1000; GetupTimerSettings.UpdateRate=v/1000 end},
+})
+
+addPage(17, {
+    {type="label", title="RUNNER BAR"},
+    {type="textfield", title="Texto do Runner", description="Texto exibido antes da porcentagem.", defaultValue="RUNNER", callback=function(v) ProgressStyle.runner.Label=v; if RunnerScreenText and RunnerScreenText.Parent then local value=0; for _,currentValue in pairs(LastRunnerValues) do value=currentValue; break end; RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(v),value*100) end end},
+    {type="colorpicker", title="Runner Fill", defaultColor=ProgressStyle.runner.Fill, getColor=function() return ProgressStyle.runner.Fill end, callback=function(c) ProgressStyle.runner.Fill=c; if RunnerScreenFill and RunnerScreenFill.Parent then RunnerScreenFill.BackgroundColor3=c end end},
+    {type="colorpicker", title="Runner Outline", defaultColor=ProgressStyle.runner.Outline, getColor=function() return ProgressStyle.runner.Outline end, callback=function(c) ProgressStyle.runner.Outline=c; if RunnerScreenOutline and RunnerScreenOutline.Parent then RunnerScreenOutline.Color=c end end},
 })
 
 addPage(12, {
