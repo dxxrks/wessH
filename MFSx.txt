@@ -1194,6 +1194,14 @@ local ESPConfig = {
     BoxBeastOutline = Color3.fromRGB(255, 70, 70),
     BoxSurvivorOutlineTransparency = 0,
     BoxBeastOutlineTransparency = 0,
+    PCFill = Color3.fromRGB(0, 160, 255),
+    PCOutline = Color3.fromRGB(255, 255, 255),
+    PCFillTransparency = 0.55,
+    PCOutlineTransparency = 0,
+    TubeFill = Color3.fromRGB(0, 220, 255),
+    TubeOutline = Color3.fromRGB(255, 255, 255),
+    TubeFillTransparency = 0.55,
+    TubeOutlineTransparency = 0,
     DoorFill = Color3.fromRGB(255, 190, 40),
     DoorOutline = Color3.fromRGB(255, 255, 255),
     DoorFillTransparency = 0.82,
@@ -1750,7 +1758,9 @@ local function findMapObjects(kind)
     local map = getCurrentMap()
     if not map then return {} end
     local patterns = {
-        PC = {"computer", "pc"}, Tube = {"freeze", "tube", "pod"},
+        -- PC ESP usa somente o modelo funcional ComputerTable. Os nomes
+        -- genéricos "computer" e "pc" também aparecem em objetos decorativos.
+        Tube = {"freeze", "tube", "pod"},
         Exit = {"exit"},
     }
     local found = {}
@@ -1771,12 +1781,18 @@ local function findMapObjects(kind)
     for _, object in ipairs(map:GetDescendants()) do
         local lower = string.lower(object.Name)
         local matches = false
-        for _, pattern in ipairs(patterns[kind] or {}) do
-            if string.find(lower, pattern, 1, true) then matches = true break end
+        if kind == "PC" then
+            -- ComputerTable e o nome usado pelos computadores hackeáveis do mapa.
+            -- Exige Model para não destacar peças internas nem PCs decorativos
+            -- encontrados apenas por conterem "computer" ou "pc" no nome.
+            matches = object:IsA("Model") and lower == "computertable"
+        else
+            for _, pattern in ipairs(patterns[kind] or {}) do
+                if string.find(lower, pattern, 1, true) then matches = true break end
+            end
+            matches = matches and (object:IsA("Model") or object:IsA("BasePart"))
         end
-        if matches and (object:IsA("Model") or object:IsA("BasePart")) then
-            table.insert(found, object)
-        end
+        if matches then table.insert(found, object) end
     end
     return found
 end
@@ -1794,10 +1810,21 @@ local function refreshMapESP(kind, enabled)
     if not enabled then clearMapHighlights(kind) return end
 
     local colors = {
-        PC = Color3.fromRGB(0, 160, 255), Tube = Color3.fromRGB(0, 220, 255),
+        PC = ESPConfig.PCFill, Tube = ESPConfig.TubeFill,
         Door = ESPConfig.DoorFill, Exit = Color3.fromRGB(70, 255, 110),
     }
-    local outlines = {Door = ESPConfig.DoorOutline}
+    local outlines = {
+        PC = ESPConfig.PCOutline, Tube = ESPConfig.TubeOutline,
+        Door = ESPConfig.DoorOutline,
+    }
+    local fillTransparency = {
+        PC = ESPConfig.PCFillTransparency, Tube = ESPConfig.TubeFillTransparency,
+        Door = ESPConfig.DoorFillTransparency,
+    }
+    local outlineTransparency = {
+        PC = ESPConfig.PCOutlineTransparency, Tube = ESPConfig.TubeOutlineTransparency,
+        Door = ESPConfig.DoorOutlineTransparency,
+    }
     local currentObjects = findMapObjects(kind)
     local present = {}
     for _, object in ipairs(currentObjects) do present[object] = true end
@@ -1827,8 +1854,8 @@ local function refreshMapESP(kind, enabled)
             highlight.Adornee = object
             highlight.FillColor = colors[kind]
             highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
-            highlight.FillTransparency = kind == "Door" and ESPConfig.DoorFillTransparency or 0.55
-            highlight.OutlineTransparency = kind == "Door" and ESPConfig.DoorOutlineTransparency or 0
+            highlight.FillTransparency = fillTransparency[kind] or 0.55
+            highlight.OutlineTransparency = outlineTransparency[kind] or 0
             highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
         end
     end
@@ -4052,6 +4079,18 @@ addPage(11, {
     {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineColor=c end end end},
     {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
+    {type="separator"},
+    {type="label", title="COMPUTER ESP COLORS"},
+    {type="colorpicker", title="PC Fill", defaultColor=ESPConfig.PCFill, getColor=function() return ESPConfig.PCFill end, callback=function(c) ESPConfig.PCFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillColor=c end end end},
+    {type="slider", title="PC Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillTransparency=v/100 end end end},
+    {type="colorpicker", title="PC Outline", defaultColor=ESPConfig.PCOutline, getColor=function() return ESPConfig.PCOutline end, callback=function(c) ESPConfig.PCOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineColor=c end end end},
+    {type="slider", title="PC Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineTransparency=v/100 end end end},
+    {type="separator"},
+    {type="label", title="CAPSULE / TUBE ESP COLORS"},
+    {type="colorpicker", title="Capsule Fill", defaultColor=ESPConfig.TubeFill, getColor=function() return ESPConfig.TubeFill end, callback=function(c) ESPConfig.TubeFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillColor=c end end end},
+    {type="slider", title="Capsule Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillTransparency=v/100 end end end},
+    {type="colorpicker", title="Capsule Outline", defaultColor=ESPConfig.TubeOutline, getColor=function() return ESPConfig.TubeOutline end, callback=function(c) ESPConfig.TubeOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineColor=c end end end},
+    {type="slider", title="Capsule Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineTransparency=v/100 end end end},
 })
 
 -- Atualiza o HUD a cada segundo quando estiver visível.
