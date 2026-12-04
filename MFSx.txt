@@ -3641,8 +3641,9 @@ addPage(15, {
 })
 
 
+do
 -- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
--- Brightness/Contrast fornecem uma curva aproximada, com 1.00 como neutro.
+-- Experimental: exposicao, brilho e contraste; 1.00 como neutro.
 local GammaCorrection = Lighting:FindFirstChild("WessH_GammaCalibration")
 if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
     GammaCorrection=Instance.new("ColorCorrectionEffect")
@@ -3653,31 +3654,41 @@ end
 GammaCorrection.Enabled=false
 local GammaValue=1.37
 local GammaEnabled=false
+local GammaOriginalExposure=nil
 
 local function applyGammaCalibration(value)
     GammaValue=math.clamp(tonumber(value) or 1.37,0.5,2.0)
     if not GammaEnabled then return end
     local adjustment=GammaValue-1
-    GammaCorrection.Brightness=math.clamp(adjustment*0.28,-0.14,0.28)
-    GammaCorrection.Contrast=math.clamp(-adjustment*0.18,-0.18,0.09)
+    GammaCorrection.Brightness=math.clamp(adjustment*0.45,-0.225,0.45)
+    GammaCorrection.Contrast=math.clamp(-adjustment*0.35,-0.35,0.175)
+    Lighting.ExposureCompensation=math.clamp((GammaOriginalExposure or 0)+adjustment*2.5,-5,5)
     GammaCorrection.Saturation=0
     GammaCorrection.TintColor=Color3.new(1,1,1)
 end
 
 local function setGammaEnabled(enabled)
-    GammaEnabled = enabled == true
+    enabled = enabled == true
+    if enabled and not GammaEnabled then
+        GammaOriginalExposure=Lighting.ExposureCompensation
+    end
+    GammaEnabled = enabled
     if GammaEnabled then
         applyGammaCalibration(GammaValue)
         GammaCorrection.Enabled=true
     else
         GammaCorrection.Enabled=false
+        if GammaOriginalExposure ~= nil then
+            Lighting.ExposureCompensation=GammaOriginalExposure
+            GammaOriginalExposure=nil
+        end
     end
 end
 
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
     {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="slider", title="Ajustar gama", description="Experimental: exposicao, brilho e contraste. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
     {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
@@ -3686,6 +3697,7 @@ addPage(2, {
     {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
     {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
 })
+end
 
 addPage(3, {
     {type="textfield", title="Spectate Player", description="Digite o nome exato do jogador.", defaultValue=""},
