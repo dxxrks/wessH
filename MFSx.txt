@@ -1339,8 +1339,8 @@ player.CharacterAdded:Connect(function(character)
     end
 end)
 
--- Ativa automaticamente ao executar o hub.
-setCustomGameSounds(true)
+-- A ativacao automatica fica para depois da montagem da interface.
+-- Assim, qualquer incompatibilidade de audio do executor nao interrompe a criacao da UI.
 
 local function getCharacter(plr)
     return plr and plr.Character
@@ -3704,6 +3704,21 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
 loadPage(1)
+
+-- Ativa os sons somente depois que a UI ja foi criada.
+-- O pcall impede que uma falha no carregamento dos MP3 bloqueie a interface.
+task.defer(function()
+    local ok, enabled = pcall(setCustomGameSounds, true)
+    if ok and enabled then
+        State.Values["6:Passos + Som do Pulo"] = true
+    else
+        pcall(setCustomGameSounds, false)
+        State.Values["6:Passos + Som do Pulo"] = false
+        if not ok then
+            warn("[WessH] Falha ao ativar os sons personalizados: " .. tostring(enabled))
+        end
+    end
+end)
 
 -- API local para outros LocalScripts do mesmo contexto cliente.
 _G.XelahotUI = {
