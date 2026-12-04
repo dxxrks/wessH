@@ -2868,6 +2868,146 @@ Players.PlayerRemoving:Connect(function(plr)
     end
 end)
 
+-- Name Hider / Visual: altera apenas a interface local de nomes do jogo.
+-- Nao envia remotes e nao modifica dados reais de conta/servidor.
+local NameVisual = {
+    Enabled = false,
+    MyName = player.Name,
+    MyLevel = "",
+    MyRank = "None",
+    MyIcon = "",
+    TargetName = "",
+    TargetDisplayName = "",
+    TargetLevel = "",
+    TargetRank = "None",
+    TargetIcon = "",
+    Originals = {},
+    Connection = nil,
+    LastUpdate = 0,
+    UpdateInterval = 0.12,
+}
+local VisualRanks = {
+    VIP = {Icon = "rbxassetid://1188562340"},
+    ["LEAD DEV"] = {Icon = "rbxassetid://18937953345"},
+    MAN = {Icon = "rbxassetid://131476591459702"},
+    DEV = {Icon = "rbxassetid://18940006678"},
+    QA = {Icon = "rbxassetid://18940008283"},
+    MOD = {Icon = "rbxassetid://105155010224102"},
+    CON = {Icon = "rbxassetid://18940005647"},
+}
+
+local function getVisualTargetData(plr)
+    if plr == player then
+        local icon = NameVisual.MyIcon
+        if icon == "" and VisualRanks[NameVisual.MyRank] then icon = VisualRanks[NameVisual.MyRank].Icon end
+        return (NameVisual.MyName ~= "" and NameVisual.MyName or player.Name), NameVisual.MyLevel, icon
+    end
+    if NameVisual.TargetName ~= "" and plr.Name == NameVisual.TargetName then
+        local icon = NameVisual.TargetIcon
+        if icon == "" and VisualRanks[NameVisual.TargetRank] then icon = VisualRanks[NameVisual.TargetRank].Icon end
+        return (NameVisual.TargetDisplayName ~= "" and NameVisual.TargetDisplayName or plr.Name), NameVisual.TargetLevel, icon
+    end
+    return nil
+end
+
+local function findPlayerNamesFrame()
+    for _, obj in ipairs(playerGui:GetDescendants()) do
+        if obj.Name == "PlayerNamesFrame" and obj:IsA("GuiObject") then return obj end
+    end
+    return nil
+end
+
+local function saveVisualOriginal(obj, property)
+    if not obj then return end
+    local record = NameVisual.Originals[obj]
+    if not record then record = {}; NameVisual.Originals[obj] = record end
+    if record[property] == nil then
+        local ok, value = pcall(function() return obj[property] end)
+        if ok then record[property] = value end
+    end
+end
+
+local function restoreNameVisual()
+    for obj, properties in pairs(NameVisual.Originals) do
+        if obj and obj.Parent then
+            for property, value in pairs(properties) do
+                pcall(function() obj[property] = value end)
+            end
+        end
+    end
+    NameVisual.Originals = {}
+end
+
+local function updateNameVisual()
+    if not NameVisual.Enabled then return end
+    local now = os.clock()
+    if now - NameVisual.LastUpdate < NameVisual.UpdateInterval then return end
+    NameVisual.LastUpdate = now
+    local namesFrame = findPlayerNamesFrame()
+    if not namesFrame then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local newName, newLevel, newIcon = getVisualTargetData(plr)
+        if newName then
+            local frame = namesFrame:FindFirstChild(plr.Name .. "PlayerFrame")
+            if frame then
+                local nameLabel = frame:FindFirstChild("NameLabel")
+                local levelLabel = frame:FindFirstChild("LevelLabel")
+                local iconLabel = frame:FindFirstChild("IconLabel")
+                if nameLabel and nameLabel:IsA("TextLabel") then
+                    saveVisualOriginal(nameLabel, "Text")
+                    nameLabel.Text = newName
+                end
+                if levelLabel and levelLabel:IsA("TextLabel") then
+                    saveVisualOriginal(levelLabel, "Text")
+                    levelLabel.Text = tostring(newLevel or "")
+                end
+                saveVisualOriginal(frame, "LayoutOrder")
+                local numericLevel = tonumber(newLevel)
+                if numericLevel then
+                    frame.LayoutOrder = -numericLevel
+                else
+                    local originalFrame = NameVisual.Originals[frame]
+                    if originalFrame and originalFrame.LayoutOrder ~= nil then frame.LayoutOrder = originalFrame.LayoutOrder end
+                end
+                if iconLabel and (iconLabel:IsA("ImageLabel") or iconLabel:IsA("ImageButton")) then
+                    saveVisualOriginal(iconLabel, "Image")
+                    if newIcon and newIcon ~= "" then
+                        iconLabel.Image = newIcon
+                    else
+                        local originalIcon = NameVisual.Originals[iconLabel]
+                        if originalIcon and originalIcon.Image ~= nil then iconLabel.Image = originalIcon.Image end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function setNameVisualEnabled(enabled)
+    NameVisual.Enabled = enabled == true
+    if NameVisual.Connection then NameVisual.Connection:Disconnect(); NameVisual.Connection = nil end
+    if not NameVisual.Enabled then
+        restoreNameVisual()
+        return
+    end
+    updateNameVisual()
+    NameVisual.Connection = game:GetService("RunService").Heartbeat:Connect(function()
+        if NameVisual.Enabled then pcall(updateNameVisual) end
+    end)
+end
+
+local function clearTargetVisual()
+    NameVisual.TargetName = ""
+    NameVisual.TargetDisplayName = ""
+    NameVisual.TargetLevel = ""
+    NameVisual.TargetRank = "None"
+    NameVisual.TargetIcon = ""
+    if NameVisual.Enabled then
+        restoreNameVisual()
+        updateNameVisual()
+    end
+end
+
 -- Navegacao por categorias: cada recurso e sua customizacao ficam agrupados.
 -- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
@@ -2881,6 +3021,7 @@ addPage(1, {
     {type="label", title="ADVANCED"},
     {type="separator"},
     {type="page", title="Advanced", targetPage=15},
+    {type="page", title="Visual (Nick / Level)", targetPage=16},
     {type="page", title="General Customization", targetPage=2},
     {type="page", title="Crosshair / Misc", targetPage=5},
     {type="page", title="Danger Settings", targetPage=7},
@@ -2905,6 +3046,23 @@ addPage(15, {
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
     {type="toggle", title="Blackfog", description="Aplica textura preta nas seis faces do ceu em tempo real; restaura ao desligar.", callback=AdvancedFeatures.setBlackFog},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
+})
+
+addPage(16, {
+    {type="label", title="MEU VISUAL"},
+    {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
+    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="separator"},
+    {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
+    {type="textfield", title="Username exato do jogador", defaultValue="", callback=function(v) NameVisual.TargetName=v; if NameVisual.Enabled then restoreNameVisual(); updateNameVisual() end end},
+    {type="textfield", title="Nick visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetDisplayName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Nivel visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Tag / rank do jogador", description="None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.TargetRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Icon ID do jogador", defaultValue="", callback=function(v) NameVisual.TargetIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="invoke", title="Limpar visual do jogador", description="Remove as alteracoes personalizadas do jogador selecionado.", callback=clearTargetVisual},
 })
 
 -- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
