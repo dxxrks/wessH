@@ -2868,6 +2868,7 @@ Players.PlayerRemoving:Connect(function(plr)
     end
 end)
 
+do
 -- Name Hider / Visual: altera apenas a interface local de nomes do jogo.
 -- Nao envia remotes e nao modifica dados reais de conta/servidor.
 local NameVisual = {
@@ -3008,6 +3009,25 @@ local function clearTargetVisual()
     end
 end
 
+
+addPage(16, {
+    {type="label", title="MEU VISUAL"},
+    {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
+    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="separator"},
+    {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
+    {type="textfield", title="Username exato do jogador", defaultValue="", callback=function(v) NameVisual.TargetName=v; if NameVisual.Enabled then restoreNameVisual(); updateNameVisual() end end},
+    {type="textfield", title="Nick visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetDisplayName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Nivel visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Tag / rank do jogador", description="None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.TargetRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Icon ID do jogador", defaultValue="", callback=function(v) NameVisual.TargetIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="invoke", title="Limpar visual do jogador", description="Remove as alteracoes personalizadas do jogador selecionado.", callback=clearTargetVisual},
+})
+end
+
 -- Navegacao por categorias: cada recurso e sua customizacao ficam agrupados.
 -- A pagina inicial funciona como indice; cada pagina interna tem o botao voltar.
 addPage(1, {
@@ -3048,22 +3068,6 @@ addPage(15, {
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
-addPage(16, {
-    {type="label", title="MEU VISUAL"},
-    {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
-    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="separator"},
-    {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
-    {type="textfield", title="Username exato do jogador", defaultValue="", callback=function(v) NameVisual.TargetName=v; if NameVisual.Enabled then restoreNameVisual(); updateNameVisual() end end},
-    {type="textfield", title="Nick visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetDisplayName=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Nivel visual do jogador", defaultValue="", callback=function(v) NameVisual.TargetLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Tag / rank do jogador", description="None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.TargetRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Icon ID do jogador", defaultValue="", callback=function(v) NameVisual.TargetIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="invoke", title="Limpar visual do jogador", description="Remove as alteracoes personalizadas do jogador selecionado.", callback=clearTargetVisual},
-})
 
 -- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
 -- Brightness/Contrast fornecem uma curva aproximada, com 1.00 como neutro.
