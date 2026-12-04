@@ -86,6 +86,7 @@ local screenGui = create("ScreenGui", {
 local State = {
     Pages = {},
     CurrentPage = 1,
+    PageHistory = {},
     MenuItems = {},
     Values = {},
     LoadPage = nil,
@@ -175,7 +176,7 @@ menuBorders.Bottom = makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.b
 create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Bottom)
 
 -- RGB contínuo nas bordas externas da interface.
-local UiRgbEnabled = true
+local UiRgbEnabled = false
 local rgbBorderConnection
 rgbBorderConnection = game:GetService("RunService").RenderStepped:Connect(function()
     if not screenGui.Parent then
@@ -889,11 +890,17 @@ local function clearScroll()
     end
 end
 
-local function loadPage(pageNumber)
+local function loadPage(pageNumber, fromBack)
     local page = State.Pages[pageNumber]
     if not page then
         warn("[XelahotUI] Pagina inexistente: " .. tostring(pageNumber))
         return
+    end
+
+    -- Guarda a página atual para que a seta funcione como Voltar do celular.
+    -- O histórico só é alterado em navegação normal, nunca ao voltar.
+    if not fromBack and State.CurrentPage ~= pageNumber then
+        table.insert(State.PageHistory, State.CurrentPage)
     end
 
     State.CurrentPage = pageNumber
@@ -1000,8 +1007,17 @@ end
 
 closeBtn.Activated:Connect(closeMenu)
 backBtn.Activated:Connect(function()
+    while #State.PageHistory > 0 do
+        local previousPage = table.remove(State.PageHistory)
+        if State.Pages[previousPage] then
+            loadPage(previousPage, true)
+            return
+        end
+    end
+
+    -- Sem histórico, volta à página inicial como último recurso.
     if State.CurrentPage ~= 1 then
-        loadPage(1)
+        loadPage(1, true)
     end
 end)
 
@@ -2619,8 +2635,9 @@ local function updateGetupScreenRows()
     ensureGetupScreen()
     table.sort(ordered,function(a,b) return a.player.Name<b.player.Name end)
     for i,item in ipairs(ordered) do
-        item.row.AnchorPoint=Vector2.new(0,1)
-        item.row.Position=UDim2.new(0,18,1,-(18+((i-1)*27)))
+        item.row.AnchorPoint=Vector2.new(1,1)
+        item.row.TextXAlignment=Enum.TextXAlignment.Right
+        item.row.Position=UDim2.new(1,-18,1,-(18+((i-1)*27)))
     end
 end
 local function updateGetupTimers()
@@ -3049,7 +3066,7 @@ addPage(1, {
     {type="page", title="Profiles", targetPage=14},
     {type="separator"},
     {type="label", title="PERSONALIZAÇÃO DA UI"},
-    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=true, callback=function(v) UiRgbEnabled=v end},
+    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
     {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
     {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=100, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
@@ -3078,7 +3095,7 @@ if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
     GammaCorrection.Parent=Lighting
 end
 GammaCorrection.Enabled=true
-local GammaValue=1
+local GammaValue=1.37
 local function applyGammaCalibration(value)
     GammaValue=math.clamp(tonumber(value) or 1,0.5,2.0)
     local adjustment=GammaValue-1
@@ -3087,11 +3104,11 @@ local function applyGammaCalibration(value)
     GammaCorrection.Saturation=0
     GammaCorrection.TintColor=Color3.new(1,1,1)
 end
-applyGammaCalibration(1)
+applyGammaCalibration(1.37)
 
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
-    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. 1.00 e o padrao; aproximacao local do calibrador do Windows.", defaultValue=1,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="slider", title="Ajustar gama", description="Ajuste a luminosidade dos meios-tons. 1.00 e o padrao; aproximacao local do calibrador do Windows.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
     {type="invoke", title="Resetar gama", description="Volta a calibragem neutra.", callback=function() applyGammaCalibration(1) end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
@@ -3152,7 +3169,7 @@ local function arrayToColor(a, fallback)
     return fallback
 end
 local function buildConfig()
-    local cfg={version=2,timers={},esp={},progress={},features={},movement={},crosshair={}}
+    local cfg={version=3,timers={},esp={},progress={},features={},movement={},crosshair={},ui={},visual={}}
     for k,v in pairs(TimerSettings) do if type(v)=="boolean" or type(v)=="number" then cfg.timers[k]=v end end
     for k,v in pairs(ESPConfig) do cfg.esp[k]=typeof(v)=="Color3" and colorToArray(v) or v end
     for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={Text=colorToArray(style.Text),Fill=colorToArray(style.Fill),Background=colorToArray(style.Background)} end
@@ -3160,6 +3177,15 @@ local function buildConfig()
     cfg.getup={WhenToHit=GetupTimerSettings.WhenToHit,SmoothMode=GetupTimerSettings.SmoothMode,UpdateRate=GetupTimerSettings.UpdateRate}
     cfg.movement={Speed=CurrentSpeed,Jump=CurrentJump}
     cfg.crosshair={Size=CrosshairSize,Gap=CrosshairGap,Thickness=CrosshairThickness}
+    cfg.visual.gamma=GammaValue
+    -- Guarda os valores reais dos controles, inclusive os que ficam em outras paginas.
+    -- Assim o estado visual da UI pode ser reconstruido depois de carregar o perfil.
+    for key,value in pairs(State.Values) do
+        local valueType=typeof(value)
+        if valueType=="boolean" or valueType=="number" or valueType=="string" then
+            cfg.ui[key]=value
+        end
+    end
     return cfg
 end
 local function saveConfig(name)
@@ -3196,6 +3222,32 @@ local function loadConfig(name)
     for k,v in pairs(cfg.features or {}) do if FeatureState[k]~=nil then FeatureState[k]=v end end
     if cfg.movement then CurrentSpeed=tonumber(cfg.movement.Speed) or CurrentSpeed; CurrentJump=tonumber(cfg.movement.Jump) or CurrentJump end
     if cfg.crosshair then CrosshairSize=tonumber(cfg.crosshair.Size) or CrosshairSize; CrosshairGap=tonumber(cfg.crosshair.Gap) or CrosshairGap; CrosshairThickness=tonumber(cfg.crosshair.Thickness) or CrosshairThickness end
+    if cfg.visual and cfg.visual.gamma~=nil then
+        applyGammaCalibration(cfg.visual.gamma)
+        State.Values["2:Ajustar gama"]=GammaValue
+    end
+    -- Restaura os valores dos controles por chave de pagina + titulo.
+    -- Isso faz toggles, sliders e campos aparecerem com o estado salvo ao abrir cada pagina.
+    if type(cfg.ui)=="table" then
+        for key,value in pairs(cfg.ui) do
+            if type(key)=="string" and (type(value)=="boolean" or type(value)=="number" or type(value)=="string") then
+                State.Values[key]=value
+            end
+        end
+    end
+    local visiblePrefix=tostring(State.CurrentPage)..":"
+    for key,item in pairs(State.MenuItems) do
+        local saved=State.Values[key]
+        -- Atualiza apenas os controles atualmente montados; os de outras paginas
+        -- serao reconstruidos com State.Values quando o usuario navegar ate elas.
+        if key:sub(1,#visiblePrefix)==visiblePrefix and saved~=nil then
+            if item.type=="toggle" and item.setState then
+                item.setState(saved==true)
+            elseif (item.type=="slider" or item.type=="textfield") and item.setValue then
+                item.setValue(saved)
+            end
+        end
+    end
     TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
     for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
     if FeatureState.SpeedEnabled or FeatureState.JumpEnabled then setMovement() end
