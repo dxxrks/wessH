@@ -1689,6 +1689,7 @@ local function getCurrentMap()
     return mapObject
 end
 
+-- ESP | Jogadores: criação, atualização e limpeza.
 local function removePlayerESP(plr)
     local record = PlayerHighlights[plr]
     if not record then return end
@@ -1700,11 +1701,24 @@ end
 
 local function addPlayerESP(plr)
     if plr == player or not FeatureState.PlayerESP then return end
-    removePlayerESP(plr)
     local character = getCharacter(plr)
-    if not character then return end
+    if not character or not character.Parent then removePlayerESP(plr); return end
 
     local isBeast = character:FindFirstChild("BeastPowers") ~= nil
+    local record = PlayerHighlights[plr]
+    if record and record[1].Parent and record[2].Parent and record[1].Adornee == character then
+        local highlight, billboard = record[1], record[2]
+        highlight.FillColor = isBeast and ESPConfig.BeastFill or ESPConfig.SurvivorFill
+        highlight.OutlineColor = isBeast and ESPConfig.BeastOutline or ESPConfig.SurvivorOutline
+        highlight.FillTransparency = isBeast and ESPConfig.BeastFillTransparency or ESPConfig.SurvivorFillTransparency
+        highlight.OutlineTransparency = isBeast and ESPConfig.BeastOutlineTransparency or ESPConfig.SurvivorOutlineTransparency
+        billboard.Adornee = character:FindFirstChild("Head") or getRoot(plr)
+        billboard.Enabled = ESPConfig.ShowLabels
+        local label = billboard:FindFirstChildOfClass("TextLabel")
+        if label then label.TextColor3 = isBeast and ESPConfig.BeastText or ESPConfig.SurvivorText end
+        return
+    end
+    removePlayerESP(plr)
     local highlight = Instance.new("Highlight")
     highlight.Name = "WessHPlayerHighlight"
     highlight.Adornee = character
@@ -1744,6 +1758,7 @@ local function refreshPlayerESP()
     end
 end
 
+-- ESP | Objetos do mapa: identificação, configuração e limpeza.
 local function getDoorLeafParts(doorModel)
     -- Mantido como helper por compatibilidade: agora retorna o Model inteiro.
     -- Assim o Highlight usa o centro e os limites reais da porta, sem depender
@@ -3308,14 +3323,21 @@ task.spawn(function()
 end)
 
 -- Cleanup e atualizações contínuas.
--- Door ESP: reescaneia o mapa periodicamente para acompanhar portas que
--- aparecem depois do carregamento ou são substituídas durante a partida.
+-- ESP | Sincronização contínua de jogadores e objetos entre partidas.
+-- Escopo isolado para não aumentar o número de variáveis locais do chunk.
 task.spawn(function()
+    local lastMap
+    local kinds = {PC = "PCESP", Tube = "TubeESP", Door = "DoorESP", Exit = "ExitESP"}
     while screenGui.Parent do
-        if FeatureState.DoorESP then
-            refreshMapESP("Door", true)
+        local map = getCurrentMap()
+        if map ~= lastMap then
+            clearMapHighlights()
+            lastMap = map
         end
-        task.wait(0.65)
+        for kind, flag in pairs(kinds) do
+            if FeatureState[flag] then refreshMapESP(kind, true) end
+        end
+        task.wait(0.35)
     end
 end)
 
@@ -3332,8 +3354,11 @@ RunService.RenderStepped:Connect(function()
     end
     if FeatureState.Crosshair then crosshairGui.Visible = true else crosshairGui.Visible = false end
     if FeatureState.PlayerESP then
-        for plr, record in pairs(PlayerHighlights) do
-            local label = record[2] and record[2]:FindFirstChildOfClass("TextLabel")
+        for _, plr in ipairs(Players:GetPlayers()) do
+            -- A função reutiliza o destaque e atualiza a cor no mesmo frame.
+            addPlayerESP(plr)
+            local record = PlayerHighlights[plr]
+            local label = record and record[2] and record[2]:FindFirstChildOfClass("TextLabel")
             local root = getRoot(plr)
             if label and root then
                 local myRoot = getRoot(player)
@@ -4100,19 +4125,6 @@ task.spawn(function()
         task.wait(1)
     end
 end)
-
--- Reaplica os destaques quando o mapa muda.
-local mapValue = ReplicatedStorage:FindFirstChild("CurrentMap")
-if mapValue and mapValue:IsA("ObjectValue") then
-    mapValue:GetPropertyChangedSignal("Value"):Connect(function()
-        task.wait(1)
-        clearMapHighlights()
-        refreshMapESP("PC",FeatureState.PCESP)
-        refreshMapESP("Tube",FeatureState.TubeESP)
-        refreshMapESP("Door",FeatureState.DoorESP)
-        refreshMapESP("Exit",FeatureState.ExitESP)
-    end)
-end
 
 print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
