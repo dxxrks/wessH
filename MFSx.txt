@@ -3450,9 +3450,9 @@ do
 -- Nao envia remotes e nao modifica dados reais de conta/servidor.
 local NameVisual = {
     Enabled = false,
-    MyName = player.Name,
-    MyLevel = "",
-    MyRank = "None",
+    MyName = "Wss",
+    MyLevel = "987",
+    MyRank = "QA",
     MyIcon = "",
     TargetName = "",
     TargetDisplayName = "",
@@ -3462,6 +3462,7 @@ local NameVisual = {
     Originals = {},
     Connection = nil,
     LastUpdate = 0,
+    Applied = {},
     UpdateInterval = 0.12,
 }
 local VisualRanks = {
@@ -3509,11 +3510,15 @@ local function restoreNameVisual()
     for obj, properties in pairs(NameVisual.Originals) do
         if obj and obj.Parent then
             for property, value in pairs(properties) do
-                pcall(function() obj[property] = value end)
+                pcall(function()
+                    local applied = NameVisual.Applied[obj]
+                    if property ~= "Text" or not applied or obj.Text == applied.value then obj[property] = value end
+                end)
             end
         end
     end
     NameVisual.Originals = {}
+    NameVisual.Applied = {}
 end
 
 local function updateNameVisual()
@@ -3522,6 +3527,9 @@ local function updateNameVisual()
     if now - NameVisual.LastUpdate < NameVisual.UpdateInterval then return end
     NameVisual.LastUpdate = now
     local namesFrame = findPlayerNamesFrame()
+    for obj in pairs(NameVisual.Originals) do
+        if not obj.Parent then NameVisual.Originals[obj] = nil; NameVisual.Applied[obj] = nil end
+    end
     if namesFrame then
     for _, plr in ipairs(Players:GetPlayers()) do
         local newName, newLevel, newIcon = getVisualTargetData(plr)
@@ -3565,39 +3573,39 @@ local function updateNameVisual()
     -- sempre vem do original salvo, permitindo trocar o nick varias vezes.
     local ownNames = {player.Name}
     if player.DisplayName and player.DisplayName ~= player.Name then table.insert(ownNames, player.DisplayName) end
-    local function replacePlainText(source, needle, replacement)
-        if needle == "" then return source end
-        local pieces, cursor = {}, 1
-        while true do
-            local first, last = string.find(source, needle, cursor, true)
-            if not first then
-                table.insert(pieces, string.sub(source, cursor))
-                break
-            end
-            table.insert(pieces, string.sub(source, cursor, first - 1))
-            table.insert(pieces, replacement)
-            cursor = last + 1
-        end
-        return table.concat(pieces)
-    end
+    -- Reavalia o texto atual: HUDs de fera/sobrevivente podem reutilizar labels.
     local function updateNameLabel(obj)
-        if not obj or not obj:IsA("TextLabel") then return end
+        if not obj:IsA("TextLabel") then return end
+        if namesFrame and obj:IsDescendantOf(namesFrame) then return end
+        if obj:IsDescendantOf(screenGui) or obj:IsDescendantOf(overlay) then return end
         local ancestor = obj.Parent
         while ancestor and ancestor ~= playerGui do
             if string.find(string.lower(ancestor.Name), "chat", 1, true) then return end
             ancestor = ancestor.Parent
         end
-        local record = NameVisual.Originals[obj]
-        local baseText = record and record.Text ~= nil and record.Text or obj.Text
-        if type(baseText) ~= "string" then return end
-        local changedText = baseText
-        local replacement = NameVisual.MyName ~= "" and NameVisual.MyName or player.Name
-        for _, sourceName in ipairs(ownNames) do
-            changedText = replacePlainText(changedText, sourceName, replacement)
+        local current = obj.Text
+        local applied = NameVisual.Applied[obj]
+        local base = applied and current == applied.value and applied.base or current
+        -- Apenas nomes completos; nunca substitui trechos de nomes de terceiros.
+        local matches = false
+        for _, name in ipairs(ownNames) do
+            if base == name then matches = true; break end
         end
-        if changedText ~= baseText then
-            saveVisualOriginal(obj, "Text")
-            obj.Text = changedText
+        if matches then
+            for _, other in ipairs(Players:GetPlayers()) do
+                if other ~= player and (other.Name == base or other.DisplayName == base) then
+                    matches = false; break
+                end
+            end
+        end
+        if matches then
+            local replacement = NameVisual.MyName ~= "" and NameVisual.MyName or player.Name
+            NameVisual.Originals[obj] = {Text = base}
+            NameVisual.Applied[obj] = {base = base, value = replacement}
+            if current ~= replacement then obj.Text = replacement end
+        else
+            NameVisual.Applied[obj] = nil
+            NameVisual.Originals[obj] = nil
         end
     end
     for _, obj in ipairs(playerGui:GetDescendants()) do updateNameLabel(obj) end
@@ -3636,9 +3644,9 @@ end
 addPage(16, {
     {type="label", title="MEU VISUAL"},
     {type="toggle", title="Ativar Visual / Name Hider", description="Altera localmente o nick, nivel e icone mostrados na lista de jogadores. Nao altera sua conta real.", callback=setNameVisualEnabled},
-    {type="textfield", title="Seu nick visual", defaultValue=player.Name, callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Seu nivel visual", defaultValue="", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
-    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="None", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu nick visual", defaultValue="Wss", callback=function(v) NameVisual.MyName=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Seu nivel visual", defaultValue="987", callback=function(v) NameVisual.MyLevel=v; if NameVisual.Enabled then updateNameVisual() end end},
+    {type="textfield", title="Sua tag / rank", description="Digite: None, VIP, LEAD DEV, MAN, DEV, QA, MOD ou CON.", defaultValue="Qa", callback=function(v) NameVisual.MyRank=VisualRanks[string.upper(v)] and string.upper(v) or "None"; if NameVisual.Enabled then updateNameVisual() end end},
     {type="textfield", title="Seu Icon ID", description="Opcional. Aceita ID numerico ou rbxassetid://... Deixe vazio para usar o icone da tag.", defaultValue="", callback=function(v) NameVisual.MyIcon=(v ~= "" and not string.find(v, "rbxassetid://", 1, true) and v:match("^%d+$")) and ("rbxassetid://"..v) or v; if NameVisual.Enabled then updateNameVisual() end end},
     {type="separator"},
     {type="label", title="OUTRO JOGADOR (SOMENTE NA SUA TELA)"},
