@@ -4216,6 +4216,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         ESPConfig[prefix .. "OutlineTransparency"] = 0
     end
     local records = {}
+    local models = {}
     local view, cam, world, connection, outlineView, outlineWorld
     local function initialize()
     view = Instance.new("ViewportFrame")
@@ -4243,6 +4244,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         if world then world:ClearAllChildren() end
         if outlineWorld then outlineWorld:ClearAllChildren() end
         table.clear(records)
+        table.clear(models)
     end
     local function copyPart(part, parent)
         local old = part.Archivable
@@ -4273,11 +4275,30 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         cam.CFrame = current.CFrame
         cam.FieldOfView = current.FieldOfView
         local seen = {}
+        local seenModels = {}
         for _, plr in ipairs(Players:GetPlayers()) do
             local char = plr.Character
             if plr ~= player and char and char.Parent then
                 local beast = char:FindFirstChild("BeastPowers") ~= nil
                 local prefix = beast and "V2Beast" or "V2Survivor"
+                -- Experimental native outline on the viewport model.
+                seenModels[char] = true
+                local model = models[char]
+                if not model then
+                    model = Instance.new("Model")
+                    model.Name = "ExperimentalOutlineModel"
+                    model.Parent = world
+                    local h = Instance.new("Highlight")
+                    h.Name = "ExperimentalOutline"
+                    h.Adornee = model
+                    h.DepthMode = Enum.HighlightDepthMode.Occluded
+                    h.FillTransparency = 1
+                    h.Parent = model
+                    models[char] = model
+                end
+                local h = model:FindFirstChild("ExperimentalOutline")
+                h.OutlineColor = ESPConfig[prefix .. "Outline"]
+                h.OutlineTransparency = ESPConfig[prefix .. "OutlineTransparency"]
                 local color = ESPConfig[prefix .. "Fill"]
                 local alpha = ESPConfig[prefix .. "FillTransparency"]
                 for _, part in ipairs(char:GetChildren()) do
@@ -4285,21 +4306,15 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                         seen[part] = true
                         local record = records[part]
                         if not record then
-                            record = {fill = copyPart(part, world), outline = copyPart(part, outlineWorld)}
+                            record = {fill = copyPart(part, model)}
                             records[part] = record
                         end
                         local clone = record.fill
-                        if record.outline then
-                            record.outline.CFrame = part.CFrame
-                            record.outline.Size = part.Size + Vector3.new(0.06,0.06,0.06)
-                            record.outline.Color = ESPConfig[prefix .. "Outline"]
-                            record.outline.Transparency = ESPConfig[prefix .. "OutlineTransparency"]
-                        end
                         if clone then
                             clone.CFrame = part.CFrame
                             clone.Size = part.Size
                             clone.Color = color
-                            clone.Transparency = alpha
+                            clone.Transparency = 0.99
                         end
                     end
                 end
@@ -4307,6 +4322,9 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         end
         for part, clone in pairs(records) do
             if not seen[part] then if clone.fill then clone.fill:Destroy() end; if clone.outline then clone.outline:Destroy() end; records[part] = nil end
+        end
+        for char, model in pairs(models) do
+            if not seenModels[char] then model:Destroy(); models[char] = nil end
         end
     end
     screenGui.Destroying:Connect(function() if connection then connection:Disconnect() end; clear() end)
@@ -4328,7 +4346,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             local ok, err = pcall(function()
                 if not view then initialize() end
                 view.Visible = true
-                outlineView.Visible = true
+                outlineView.Visible = false
                 enabled = true
                 if not connection then
                     connection = RunService.RenderStepped:Connect(function()
