@@ -2545,6 +2545,12 @@ end
     return {
         setNoFog = setNoFog,
         setBlackFog = setBlackFog,
+        setBlackFogDistanceEnabled = setBlackFogDistanceEnabled,
+        setBlackFogDistance = setBlackFogDistance,
+        resetBlackFogDistance = function()
+            BlackFogDistanceValue = 0
+            setBlackFogDistance(0)
+        end,
         setAntiLag = setAntiLag,
         setNoLight = setNoLight,
         setFPSCap = setFPSCap,
@@ -3798,9 +3804,9 @@ do
 -- Calibrador de alcance do Blackfog: preserva a aparência escura e o céu preto.
 addPage(2, {
     {type="label", title="BLACKFOG DISTANCE"},
-    {type="toggle", title="Ativar calibrador de alcance", description="Reduz a obstrução da neblina preta sem clarear o mapa nem o céu.", isOn=false, callback=setBlackFogDistanceEnabled},
-    {type="slider", title="Enxergar mais longe", description="0 = Blackfog original; 100 = Density e Haze zerados para remover a obstrução atmosférica preta. Requer Blackfog ativo.", defaultValue=0, minValue=0, maxValue=100, isFloating=false, callback=setBlackFogDistance},
-    {type="invoke", title="Resetar alcance", description="Volta ao Blackfog original.", callback=function() BlackFogDistanceValue=0; setBlackFogDistance(0) end},
+    {type="toggle", title="Ativar calibrador de alcance", description="Reduz a obstrução da neblina preta sem clarear o mapa nem o céu.", isOn=false, callback=AdvancedFeatures.setBlackFogDistanceEnabled},
+    {type="slider", title="Enxergar mais longe", description="0 = Blackfog original; 100 = Density e Haze zerados e FogEnd ampliado. Requer Blackfog ativo.", defaultValue=0, minValue=0, maxValue=100, isFloating=false, callback=AdvancedFeatures.setBlackFogDistance},
+    {type="invoke", title="Resetar alcance", description="Volta ao Blackfog original.", callback=AdvancedFeatures.resetBlackFogDistance},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
