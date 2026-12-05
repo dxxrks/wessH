@@ -4205,6 +4205,88 @@ end)
 print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
+-- Player ESP V2: independent viewport renderer, experimental.
+do
+    local enabled = false
+    local records = {}
+    local view = Instance.new("ViewportFrame")
+    view.Name = "PlayerESPV2"
+    view.Size = UDim2.fromScale(1, 1)
+    view.BackgroundTransparency = 1
+    view.Ambient = Color3.new(1,1,1)
+    view.LightColor = Color3.new(0,0,0)
+    view.ZIndex = 1
+    view.Visible = false
+    view.Parent = screenGui
+    local cam = Instance.new("Camera", view)
+    view.CurrentCamera = cam
+    local world = Instance.new("WorldModel", view)
+    local function clear()
+        world:ClearAllChildren()
+        table.clear(records)
+    end
+    local function copyPart(part, parent)
+        local old = part.Archivable
+        part.Archivable = true
+        local clone = part:Clone()
+        part.Archivable = old
+        if not clone then return end
+        for _, child in ipairs(clone:GetChildren()) do
+            if not child:IsA("SpecialMesh") then child:Destroy() end
+        end
+        if clone:IsA("MeshPart") then clone.TextureID = "" end
+        local mesh = clone:FindFirstChildOfClass("SpecialMesh")
+        if mesh then mesh.TextureId = ""; mesh.VertexColor = Vector3.new(1,1,1) end
+        clone.Anchored = true
+        clone.CanCollide = false
+        clone.CanTouch = false
+        clone.CanQuery = false
+        clone.Material = Enum.Material.SmoothPlastic
+        clone.Reflectance = 0
+        clone.LocalTransparencyModifier = 0
+        clone.Parent = parent
+        return clone
+    end
+    local connection = RunService.RenderStepped:Connect(function()
+        if not enabled then return end
+        local current = Workspace.CurrentCamera
+        if not current then return end
+        cam.CFrame = current.CFrame
+        cam.FieldOfView = current.FieldOfView
+        local seen = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            local char = plr.Character
+            if plr ~= player and char and char.Parent then
+                local beast = char:FindFirstChild("BeastPowers") ~= nil
+                local color = beast and ESPConfig.BeastOutline or ESPConfig.SurvivorOutline
+                local alpha = beast and ESPConfig.BeastOutlineTransparency or ESPConfig.SurvivorOutlineTransparency
+                for _, part in ipairs(char:GetChildren()) do
+                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and part.Transparency < 1 then
+                        seen[part] = true
+                        local clone = records[part]
+                        if not clone then clone = copyPart(part, world); records[part] = clone end
+                        if clone then
+                            clone.CFrame = part.CFrame
+                            clone.Size = part.Size
+                            clone.Color = color
+                            clone.Transparency = alpha
+                        end
+                    end
+                end
+            end
+        end
+        for part, clone in pairs(records) do
+            if not seen[part] then clone:Destroy(); records[part] = nil end
+        end
+    end)
+    screenGui.Destroying:Connect(function() connection:Disconnect(); clear() end)
+    table.insert(State.Pages[10].items, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
+        enabled = v
+        view.Visible = v
+        if not v then clear() end
+    end})
+end
+
 loadPage(1)
 
 -- Ativa os sons personalizados apos a interface estar montada.
