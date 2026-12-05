@@ -3732,54 +3732,74 @@ addPage(15, {
 
 
 do
--- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
--- Experimental: exposicao, brilho e contraste; 1.00 como neutro.
+-- Calibrador visual combinado: um unico controle coordena exposicao,
+-- brilho e contraste. Luau nao possui acesso a SetDeviceGammaRamp do Windows.
 local GammaCorrection = Lighting:FindFirstChild("WessH_GammaCalibration")
 if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
-    GammaCorrection=Instance.new("ColorCorrectionEffect")
-    GammaCorrection.Name="WessH_GammaCalibration"
-    GammaCorrection.Parent=Lighting
+    GammaCorrection = Instance.new("ColorCorrectionEffect")
+    GammaCorrection.Name = "WessH_GammaCalibration"
+    GammaCorrection.Parent = Lighting
 end
--- O efeito inicia desligado; a gama so e aplicada pelo toggle.
-GammaCorrection.Enabled=false
-local GammaValue=1.37
-local GammaEnabled=false
-local GammaOriginalExposure=nil
+
+local GammaValue = 1.37
+local GammaEnabled = false
+local GammaOriginalExposure = nil
+local GammaOriginalEffect = nil
+GammaCorrection.Enabled = false
 
 local function applyGammaCalibration(value)
-    GammaValue=math.clamp(tonumber(value) or 1.37,0.5,2.0)
+    GammaValue = math.clamp(tonumber(value) or 1.37, 0.5, 2.0)
     if not GammaEnabled then return end
-    local adjustment=GammaValue-1
-    GammaCorrection.Brightness=math.clamp(adjustment*0.45,-0.225,0.45)
-    GammaCorrection.Contrast=math.clamp(-adjustment*0.35,-0.35,0.175)
-    Lighting.ExposureCompensation=math.clamp((GammaOriginalExposure or 0)+adjustment*2.5,-5,5)
-    GammaCorrection.Saturation=0
-    GammaCorrection.TintColor=Color3.new(1,1,1)
+
+    -- Um unico valor gera uma curva combinada e suave para os tres ajustes.
+    local strength = GammaValue - 1.0
+    local exposure = math.clamp(strength * 1.8, -1.5, 1.8)
+    local brightness = math.clamp(strength * 0.12, -0.12, 0.12)
+    local contrast = math.clamp(strength * 0.34, -0.17, 0.34)
+
+    Lighting.ExposureCompensation = math.clamp((GammaOriginalExposure or 0) + exposure, -5, 5)
+    GammaCorrection.Brightness = brightness
+    GammaCorrection.Contrast = contrast
+    GammaCorrection.Saturation = 0
+    GammaCorrection.TintColor = Color3.new(1, 1, 1)
 end
 
 local function setGammaEnabled(enabled)
     enabled = enabled == true
     if enabled and not GammaEnabled then
-        GammaOriginalExposure=Lighting.ExposureCompensation
+        GammaOriginalExposure = Lighting.ExposureCompensation
+        GammaOriginalEffect = {
+            Brightness = GammaCorrection.Brightness,
+            Contrast = GammaCorrection.Contrast,
+            Saturation = GammaCorrection.Saturation,
+            TintColor = GammaCorrection.TintColor,
+        }
     end
+
     GammaEnabled = enabled
     if GammaEnabled then
+        GammaCorrection.Enabled = true
         applyGammaCalibration(GammaValue)
-        GammaCorrection.Enabled=true
     else
-        GammaCorrection.Enabled=false
+        GammaCorrection.Enabled = false
         if GammaOriginalExposure ~= nil then
-            Lighting.ExposureCompensation=GammaOriginalExposure
-            GammaOriginalExposure=nil
+            Lighting.ExposureCompensation = GammaOriginalExposure
+            GammaOriginalExposure = nil
+        end
+        if GammaOriginalEffect then
+            for property, original in pairs(GammaOriginalEffect) do
+                pcall(function() GammaCorrection[property] = original end)
+            end
+            GammaOriginalEffect = nil
         end
     end
 end
 
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
-    {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Experimental: exposicao, brilho e contraste. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
-    {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
+    {type="toggle", title="Calibrador ativado", description="Ativa o ajuste combinado. Inicia desligado ao executar o hub.", isOn=false, callback=setGammaEnabled},
+    {type="slider", title="Calibrador visual", description="Um unico controle coordena gama aproximada, exposicao, brilho e contraste. Padrao: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="invoke", title="Resetar calibrador", description="Retorna ao neutro (1.00).", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
