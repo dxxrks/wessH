@@ -3750,18 +3750,18 @@ local function applyGammaCalibration(value)
     GammaValue = math.clamp(tonumber(value) or 1.37, 0.5, 2.0)
     if not GammaEnabled then return end
 
-    -- Aproximacao visual de curva gamma para Roblox:
-    -- mais exposicao nos meios-tons, mantendo contraste para nao lavar os pretos.
-    -- ColorCorrectionEffect nao oferece uma gamma ramp real como o Windows.
+    -- Aproximacao de calibragem de tela: empurra meios-tons e sombras para cima
+    -- usando ExposureCompensation + Brightness. Nao altera Fog/Atmosphere.
+    -- Gamma 1.00 = neutro; valores acima de 1 clareiam progressivamente.
     local adjustment = GammaValue - 1
 
-    GammaCorrection.Brightness = math.clamp(adjustment * 0.10, -0.08, 0.10)
-    GammaCorrection.Contrast = math.clamp(adjustment * 0.18, -0.12, 0.18)
-    GammaCorrection.Saturation = math.clamp(adjustment * 0.08, -0.08, 0.08)
+    GammaCorrection.Brightness = math.clamp(adjustment * 0.42, -0.22, 0.42)
+    GammaCorrection.Contrast = math.clamp(-adjustment * 0.10, -0.10, 0.10)
+    GammaCorrection.Saturation = 0
     GammaCorrection.TintColor = Color3.new(1, 1, 1)
 
     Lighting.ExposureCompensation = math.clamp(
-        (GammaOriginalExposure or 0) + adjustment * 1.4,
+        (GammaOriginalExposure or 0) + adjustment * 2.8,
         -5, 5
     )
 end
@@ -3787,7 +3787,7 @@ end
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
     {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Ajuste combinado de meios-tons, exposicao e contraste para preservar os pretos. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="slider", title="Ajustar gama", description="Clareia a imagem do jogo com Exposure e Brightness; nao altera fog ou atmosfera. 1.00 = neutro; 1.37 = clareamento forte.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
     {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
