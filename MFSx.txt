@@ -1837,6 +1837,7 @@ local function clearMapHighlights(kind)
 end
 
 local function refreshMapESP(kind, enabled)
+    if kind == "PC" or kind == "Tube" then clearMapHighlights(kind); return end
     if not enabled then clearMapHighlights(kind) return end
 
     local colors = {
@@ -3615,6 +3616,35 @@ local function updateNameVisual()
     end
 end
 
+-- Chat moderno: altera apenas o prefixo da mensagem do jogador local.
+local chatService = game:GetService("TextChatService")
+local chatInstalled = false
+local function updateChatVisual()
+    if chatInstalled then return end
+    local ok,err=pcall(function()
+        chatService.OnIncomingMessage = function(message)
+            if not NameVisual.Enabled or not message.TextSource or message.TextSource.UserId ~= player.UserId then return nil end
+            local nick=NameVisual.MyName ~= "" and NameVisual.MyName or player.Name
+            nick=nick:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
+            local prefix=message.PrefixText
+            local function replaceName(name)
+                if name=="" then return false end
+                local i,j=string.find(prefix,name,1,true)
+                if not i then return false end
+                prefix=prefix:sub(1,i-1)..nick..prefix:sub(j+1)
+                return true
+            end
+            if not replaceName(player.DisplayName) then replaceName(player.Name) end
+            local props=Instance.new("TextChatMessageProperties")
+            props.PrefixText=prefix
+            return props
+        end
+    end)
+    chatInstalled=ok
+    if not ok then warn("[WessH Chat] "..tostring(err)) end
+end
+screenGui.Destroying:Connect(function() NameVisual.Enabled=false end)
+
 local function setNameVisualEnabled(enabled)
     NameVisual.Enabled = enabled == true
     if NameVisual.Connection then NameVisual.Connection:Disconnect(); NameVisual.Connection = nil end
@@ -3622,6 +3652,7 @@ local function setNameVisualEnabled(enabled)
         restoreNameVisual()
         return
     end
+    updateChatVisual()
     updateNameVisual()
     NameVisual.Connection = game:GetService("RunService").Heartbeat:Connect(function()
         if NameVisual.Enabled then pcall(updateNameVisual) end
@@ -4185,14 +4216,10 @@ addPage(11, {
     {type="colorpicker", title="Open Door Outline", defaultColor=ESPConfig.DoorOpenOutline, getColor=function() return ESPConfig.DoorOpenOutline end, callback=function(c) ESPConfig.DoorOpenOutline=c; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="separator"},
     {type="label", title="COMPUTER ESP COLORS"},
-    {type="colorpicker", title="PC Fill", defaultColor=ESPConfig.PCFill, getColor=function() return ESPConfig.PCFill end, callback=function(c) ESPConfig.PCFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillColor=c end end end},
-    {type="slider", title="PC Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="PC Outline", defaultColor=ESPConfig.PCOutline, getColor=function() return ESPConfig.PCOutline end, callback=function(c) ESPConfig.PCOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineColor=c end end end},
     {type="slider", title="PC Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="CAPSULE / TUBE ESP COLORS"},
-    {type="colorpicker", title="Capsule Fill", defaultColor=ESPConfig.TubeFill, getColor=function() return ESPConfig.TubeFill end, callback=function(c) ESPConfig.TubeFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillColor=c end end end},
-    {type="slider", title="Capsule Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="Capsule Outline", defaultColor=ESPConfig.TubeOutline, getColor=function() return ESPConfig.TubeOutline end, callback=function(c) ESPConfig.TubeOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineColor=c end end end},
     {type="slider", title="Capsule Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
@@ -4294,13 +4321,45 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         f.BackgroundTransparency=alpha
         f.Visible=true
     end
+    local function drawPolys(polys,color,alpha)
+    if alpha<1 then
+        for i,poly in ipairs(polys) do
+            for j,a in ipairs(poly) do
+                local b=poly[j%#poly+1]
+                local intervals={{0,1}}
+                for k,other in ipairs(polys) do
+                    if k~=i then
+                        local lo,hi=covered(a,b,other)
+                        if lo then
+                            local nextIntervals={}
+                            for _,r in ipairs(intervals) do
+                                if hi<=r[1] or lo>=r[2] then nextIntervals[#nextIntervals+1]=r
+                                else
+                                    if lo>r[1] then nextIntervals[#nextIntervals+1]={r[1],lo} end
+                                    if hi<r[2] then nextIntervals[#nextIntervals+1]={hi,r[2]} end
+                                end
+                            end
+                            intervals=nextIntervals
+                            if #intervals==0 then break end
+                        end
+                    end
+                end
+                for _,r in ipairs(intervals) do line(a:Lerp(b,r[1]),a:Lerp(b,r[2]),color,alpha) end
+            end
+        end
+    end
+    end
+    local playerEnabled = false
+    local objectCache = {PC={}, Tube={}}
+    local lastScan = -math.huge
+    local lastMap
     local function render()
         used=0
         local camera=Workspace.CurrentCamera
         if camera then
             for _,plr in ipairs(Players:GetPlayers()) do
                 local char=plr.Character
-                if plr~=player and char and char.Parent then
+                if playerEnabled and plr~=player and char and char.Parent then
                     local role=char:FindFirstChild("BeastPowers") and "Beast" or "Survivor"
                     local color=ESPConfig["V3"..role.."Outline"]
                     local alpha=ESPConfig["V3"..role.."OutlineTransparency"]
@@ -4311,30 +4370,35 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                             if poly and #poly>=3 then polys[#polys+1]=poly end
                         end
                     end
-                    if alpha<1 then
-                        for i,poly in ipairs(polys) do
-                            for j,a in ipairs(poly) do
-                                local b=poly[j%#poly+1]
-                                local intervals={{0,1}}
-                                for k,other in ipairs(polys) do
-                                    if k~=i then
-                                        local lo,hi=covered(a,b,other)
-                                        if lo then
-                                            local nextIntervals={}
-                                            for _,r in ipairs(intervals) do
-                                                if hi<=r[1] or lo>=r[2] then nextIntervals[#nextIntervals+1]=r
-                                                else
-                                                    if lo>r[1] then nextIntervals[#nextIntervals+1]={r[1],lo} end
-                                                    if hi<r[2] then nextIntervals[#nextIntervals+1]={hi,r[2]} end
-                                                end
-                                            end
-                                            intervals=nextIntervals
-                                            if #intervals==0 then break end
-                                        end
-                                    end
+                    drawPolys(polys,color,alpha)
+                end
+            end
+        end
+        if camera then
+            local map = getCurrentMap()
+            if map ~= lastMap or os.clock()-lastScan >= 0.35 then
+                lastMap=map; lastScan=os.clock()
+                for _,kind in ipairs({"PC","Tube"}) do
+                    objectCache[kind]=FeatureState[kind.."ESP"] and findMapObjects(kind) or {}
+                end
+            end
+            for _,kind in ipairs({"PC","Tube"}) do
+                if FeatureState[kind.."ESP"] then
+                    local color=ESPConfig[kind.."Outline"]
+                    local alpha=ESPConfig[kind.."OutlineTransparency"]
+                    local seen={}
+                    for _,object in ipairs(objectCache[kind]) do
+                        if map and object.Parent and object:IsDescendantOf(map) then
+                            local polys={}
+                            local parts=object:IsA("BasePart") and {object} or object:GetDescendants()
+                            for _,part in ipairs(parts) do
+                                if part:IsA("BasePart") and part.Transparency<1 and not seen[part] then
+                                    seen[part]=true
+                                    local poly=polygon(part,camera)
+                                    if poly and #poly>=3 then polys[#polys+1]=poly end
                                 end
-                                for _,r in ipairs(intervals) do line(a:Lerp(b,r[1]),a:Lerp(b,r[2]),color,alpha) end
                             end
+                            drawPolys(polys,color,alpha)
                         end
                     end
                 end
@@ -4349,8 +4413,10 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
     end
     screenGui.Destroying:Connect(stop)
     table.insert(State.Pages[10].items,9,{type="toggle",title="Player ESP V3",description="Contorno geometrico 2D com cores personalizaveis.",isOn=false,callback=function(v)
-        stop()
-        if not v then return end
+        playerEnabled=v == true
+    end})
+    local function ensureRenderer()
+        if connection then return end
         layer=Instance.new("Frame")
         layer.Name="PlayerESPV3"
         layer.Size=UDim2.fromScale(1,1)
@@ -4362,7 +4428,13 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             local ok,err=pcall(render)
             if not ok then stop(); warn("[WessH V3] "..tostring(err)) end
         end)
-    end})
+    end
+    local monitor
+    monitor=RunService.Heartbeat:Connect(function()
+        if not screenGui.Parent then monitor:Disconnect(); stop(); return end
+        if playerEnabled or FeatureState.PCESP or FeatureState.TubeESP then ensureRenderer() elseif connection then stop() end
+    end)
+    screenGui.Destroying:Connect(function() monitor:Disconnect() end)
 end)()
 
 loadPage(1)
