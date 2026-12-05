@@ -684,6 +684,7 @@ local function makeColorPicker(key, data)
 
         local function apply()
             color = Color3.fromHSV(h,sat,val)
+            State.Values[key] = color
             swatch.BackgroundColor3 = color
             preview.BackgroundColor3 = color
             sv.BackgroundColor3 = Color3.fromHSV(h,1,1)
