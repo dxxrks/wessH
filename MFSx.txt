@@ -3755,13 +3755,15 @@ local function applyGammaCalibration(value)
     -- Gamma 1.00 = neutro; valores acima de 1 clareiam progressivamente.
     local adjustment = GammaValue - 1
 
-    GammaCorrection.Brightness = math.clamp(adjustment * 0.42, -0.22, 0.42)
-    GammaCorrection.Contrast = math.clamp(-adjustment * 0.10, -0.10, 0.10)
-    GammaCorrection.Saturation = 0
+    -- Reduz o aspecto acinzentado: menos exposicao/brilho global,
+    -- mais contraste positivo e um pequeno reforco de saturacao.
+    GammaCorrection.Brightness = math.clamp(adjustment * 0.24, -0.12, 0.24)
+    GammaCorrection.Contrast = math.clamp(adjustment * 0.58, -0.25, 0.58)
+    GammaCorrection.Saturation = math.clamp(adjustment * 0.16, -0.08, 0.16)
     GammaCorrection.TintColor = Color3.new(1, 1, 1)
 
     Lighting.ExposureCompensation = math.clamp(
-        (GammaOriginalExposure or 0) + adjustment * 2.8,
+        (GammaOriginalExposure or 0) + adjustment * 1.65,
         -5, 5
     )
 end
