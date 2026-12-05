@@ -4206,10 +4206,12 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
 -- Player ESP V2: independent viewport renderer, experimental.
-do
+;(function()
     local enabled = false
     local records = {}
-    local view = Instance.new("ViewportFrame")
+    local view, cam, world, connection
+    local function initialize()
+    view = Instance.new("ViewportFrame")
     view.Name = "PlayerESPV2"
     view.Size = UDim2.fromScale(1, 1)
     view.BackgroundTransparency = 1
@@ -4218,11 +4220,12 @@ do
     view.ZIndex = 1
     view.Visible = false
     view.Parent = screenGui
-    local cam = Instance.new("Camera", view)
+    cam = Instance.new("Camera", view)
     view.CurrentCamera = cam
-    local world = Instance.new("WorldModel", view)
+    world = Instance.new("WorldModel", view)
+    end
     local function clear()
-        world:ClearAllChildren()
+        if world then world:ClearAllChildren() end
         table.clear(records)
     end
     local function copyPart(part, parent)
@@ -4247,7 +4250,7 @@ do
         clone.Parent = parent
         return clone
     end
-    local connection = RunService.RenderStepped:Connect(function()
+    local function render()
         if not enabled then return end
         local current = Workspace.CurrentCamera
         if not current then return end
@@ -4278,14 +4281,40 @@ do
         for part, clone in pairs(records) do
             if not seen[part] then clone:Destroy(); records[part] = nil end
         end
-    end)
-    screenGui.Destroying:Connect(function() connection:Disconnect(); clear() end)
-    table.insert(State.Pages[10].items, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
-        enabled = v
-        view.Visible = v
-        if not v then clear() end
+    end
+    screenGui.Destroying:Connect(function() if connection then connection:Disconnect() end; clear() end)
+    table.insert(State.Pages[10].items, 8, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
+        if v then
+            local ok, err = pcall(function()
+                if not view then initialize() end
+                view.Visible = true
+                enabled = true
+                if not connection then
+                    connection = RunService.RenderStepped:Connect(function()
+                        local success, failure = pcall(render)
+                        if not success then
+                            enabled = false
+                            view.Visible = false
+                            connection:Disconnect(); connection = nil
+                            clear()
+                            warn("[WessH V2] " .. tostring(failure))
+                        end
+                    end)
+                end
+            end)
+            if not ok then
+                enabled = false
+                if view then view:Destroy(); view = nil end
+                warn("[WessH V2] " .. tostring(err))
+            end
+        else
+            enabled = false
+            if connection then connection:Disconnect(); connection = nil end
+            if view then view.Visible = false end
+            clear()
+        end
     end})
-end
+end)()
 
 loadPage(1)
 
