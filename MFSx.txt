@@ -4369,30 +4369,43 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                 if object:IsA("Model") then cf, size = object:GetBoundingBox()
                 elseif object:IsA("BasePart") then cf, size = object.CFrame, object.Size end
                 if cf and size then
-                    -- Silhueta convexa unica: PC com cantos chanfrados,
-                    -- capsula com anel eliptico e extremidades arredondadas.
-                    local corners = {}
-                    local function sample(x,y,z)
-                        corners[#corners+1] = cf:PointToWorldSpace(size*Vector3.new(x,y,z)*0.5)
-                    end
-                    if kind == "Tube" then
-                        for i=0,7 do
-                            local angle = i*math.pi/4
-                            local x,z = math.cos(angle),math.sin(angle)
-                            sample(x,-0.82,z)
-                            sample(x,0.82,z)
-                            sample(x*0.65,-1,z*0.65)
-                            sample(x*0.65,1,z*0.65)
+                    -- Geometria simplificada por componentes, em cache.
+                    local volumes = {}
+                    local function volume(frame, dimensions, rounded)
+                        local corners = {}
+                        local function sample(x,y,z)
+                            corners[#corners+1] = frame:PointToWorldSpace(dimensions*Vector3.new(x,y,z)*0.5)
                         end
-                    else
-                        for y=-1,1,2 do
-                            for x=-1,1,2 do for z=-1,1,2 do
-                                sample(x*0.88,y,z)
-                                sample(x,y,z*0.88)
-                            end end
+                        if rounded then
+                            for i=0,11 do
+                                local angle=i*math.pi/6
+                                local x,z=math.cos(angle),math.sin(angle)
+                                sample(x,-0.88,z); sample(x,0.88,z)
+                                sample(x*0.72,-1,z*0.72); sample(x*0.72,1,z*0.72)
+                            end
+                        else
+                            for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+                                sample(x,y,z)
+                            end end end
+                        end
+                        volumes[#volumes+1]=corners
+                    end
+                    if kind == "PC" and object:IsA("Model") then
+                        local parts={}
+                        for _,part in ipairs(object:GetDescendants()) do
+                            if part:IsA("BasePart") and part.Transparency<0.95 then
+                                local v=part.Size
+                                parts[#parts+1]={part=part,weight=v.X*v.Y*v.Z}
+                            end
+                        end
+                        table.sort(parts,function(a,b) return a.weight>b.weight end)
+                        for i=1,math.min(5,#parts) do
+                            local part=parts[i].part
+                            volume(part.CFrame,part.Size,false)
                         end
                     end
-                    result[#result+1] = {object=object, corners=corners}
+                    if #volumes==0 then volume(cf,size,kind=="Tube") end
+                    result[#result+1] = {object=object, volumes=volumes}
                 end
             end
         end
@@ -4436,16 +4449,20 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                     if alpha<1 then
                         for _,entry in ipairs(objectCache[kind]) do
                             if map and entry.object.Parent and entry.object:IsDescendantOf(map) then
-                                local points, valid = {}, true
-                                for _,corner in ipairs(entry.corners) do
-                                    local p = camera:WorldToViewportPoint(corner)
-                                    if p.Z<=0.05 then valid=false; break end
-                                    points[#points+1]=Vector2.new(p.X,p.Y)
+                                local polys={}
+                                for _,corners in ipairs(entry.volumes) do
+                                    local points,valid={},true
+                                    for _,corner in ipairs(corners) do
+                                        local p=camera:WorldToViewportPoint(corner)
+                                        if p.Z<=0.05 then valid=false; break end
+                                        points[#points+1]=Vector2.new(p.X,p.Y)
+                                    end
+                                    if valid then
+                                        local poly=hull(points)
+                                        if #poly>=3 then polys[#polys+1]=poly end
+                                    end
                                 end
-                                if valid then
-                                    local poly=hull(points)
-                                    for i,a in ipairs(poly) do line(a,poly[i%#poly+1],color,alpha) end
-                                end
+                                drawPolys(polys,color,alpha)
                             end
                         end
                     end
