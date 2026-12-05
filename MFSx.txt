@@ -4216,7 +4216,6 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         ESPConfig[prefix .. "OutlineTransparency"] = 0
     end
     local records = {}
-    local models = {}
     local view, cam, world, connection, outlineView, outlineWorld
     local function initialize()
     view = Instance.new("ViewportFrame")
@@ -4244,7 +4243,6 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         if world then world:ClearAllChildren() end
         if outlineWorld then outlineWorld:ClearAllChildren() end
         table.clear(records)
-        table.clear(models)
     end
     local function copyPart(part, parent)
         local old = part.Archivable
@@ -4275,30 +4273,11 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         cam.CFrame = current.CFrame
         cam.FieldOfView = current.FieldOfView
         local seen = {}
-        local seenModels = {}
         for _, plr in ipairs(Players:GetPlayers()) do
             local char = plr.Character
             if plr ~= player and char and char.Parent then
                 local beast = char:FindFirstChild("BeastPowers") ~= nil
                 local prefix = beast and "V2Beast" or "V2Survivor"
-                -- Experimental native outline on the viewport model.
-                seenModels[char] = true
-                local model = models[char]
-                if not model then
-                    model = Instance.new("Model")
-                    model.Name = "ExperimentalOutlineModel"
-                    model.Parent = world
-                    local h = Instance.new("Highlight")
-                    h.Name = "ExperimentalOutline"
-                    h.Adornee = model
-                    h.DepthMode = Enum.HighlightDepthMode.Occluded
-                    h.FillTransparency = 1
-                    h.Parent = model
-                    models[char] = model
-                end
-                local h = model:FindFirstChild("ExperimentalOutline")
-                h.OutlineColor = ESPConfig[prefix .. "Outline"]
-                h.OutlineTransparency = ESPConfig[prefix .. "OutlineTransparency"]
                 local color = ESPConfig[prefix .. "Fill"]
                 local alpha = ESPConfig[prefix .. "FillTransparency"]
                 for _, part in ipairs(char:GetChildren()) do
@@ -4306,15 +4285,21 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                         seen[part] = true
                         local record = records[part]
                         if not record then
-                            record = {fill = copyPart(part, model)}
+                            record = {fill = copyPart(part, world), outline = copyPart(part, outlineWorld)}
                             records[part] = record
                         end
                         local clone = record.fill
+                        if record.outline then
+                            record.outline.CFrame = part.CFrame
+                            record.outline.Size = part.Size + Vector3.new(0.06,0.06,0.06)
+                            record.outline.Color = ESPConfig[prefix .. "Outline"]
+                            record.outline.Transparency = ESPConfig[prefix .. "OutlineTransparency"]
+                        end
                         if clone then
                             clone.CFrame = part.CFrame
                             clone.Size = part.Size
                             clone.Color = color
-                            clone.Transparency = 0.99
+                            clone.Transparency = alpha
                         end
                     end
                 end
@@ -4322,9 +4307,6 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         end
         for part, clone in pairs(records) do
             if not seen[part] then if clone.fill then clone.fill:Destroy() end; if clone.outline then clone.outline:Destroy() end; records[part] = nil end
-        end
-        for char, model in pairs(models) do
-            if not seenModels[char] then model:Destroy(); models[char] = nil end
         end
     end
     screenGui.Destroying:Connect(function() if connection then connection:Disconnect() end; clear() end)
@@ -4346,7 +4328,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             local ok, err = pcall(function()
                 if not view then initialize() end
                 view.Visible = true
-                outlineView.Visible = false
+                outlineView.Visible = true
                 enabled = true
                 if not connection then
                     connection = RunService.RenderStepped:Connect(function()
@@ -4375,6 +4357,145 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             if outlineView then outlineView.Visible = false end
             clear()
         end
+    end})
+end)()
+
+
+-- Player ESP V3: projected polygon union boundary (experimental).
+;(function()
+    local layer, connection
+    local pool = {}
+    local used = 0
+    local function cross(a,b) return a.X*b.Y-a.Y*b.X end
+    local function hull(points)
+        table.sort(points,function(a,b) return a.X<b.X or (a.X==b.X and a.Y<b.Y) end)
+        local h = {}
+        for _,p in ipairs(points) do
+            while #h>=2 and cross(h[#h]-h[#h-1],p-h[#h])<=0 do table.remove(h) end
+            h[#h+1]=p
+        end
+        local lower=#h
+        for i=#points-1,1,-1 do
+            local p=points[i]
+            while #h>lower and cross(h[#h]-h[#h-1],p-h[#h])<=0 do table.remove(h) end
+            h[#h+1]=p
+        end
+        table.remove(h)
+        return h
+    end
+    local function polygon(part,camera)
+        local points={}
+        for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+            local p=camera:WorldToViewportPoint(part.CFrame:PointToWorldSpace(part.Size*Vector3.new(x,y,z)*0.5))
+            if p.Z<=0.05 then return nil end
+            points[#points+1]=Vector2.new(p.X,p.Y)
+        end end end
+        return hull(points)
+    end
+    -- Clip a segment against the interior of a convex polygon.
+    local function covered(a,b,poly)
+        local lo,hi=0,1
+        for i,p in ipairs(poly) do
+            local e=poly[i%#poly+1]-p
+            local c=cross(e,a-p)-0.0001
+            local d=cross(e,b-a)
+            if math.abs(d)<1e-8 then
+                if c<0 then return nil end
+            elseif d>0 then lo=math.max(lo,-c/d)
+            else hi=math.min(hi,-c/d) end
+            if lo>=hi then return nil end
+        end
+        return lo,hi
+    end
+    local function line(a,b,color,alpha)
+        local d=b-a
+        if d.Magnitude<0.3 then return end
+        used=used+1
+        local f=pool[used]
+        if not f then
+            f=Instance.new("Frame")
+            f.AnchorPoint=Vector2.new(0.5,0.5)
+            f.BorderSizePixel=0
+            f.ZIndex=3
+            f.Parent=layer
+            pool[used]=f
+        end
+        local m=(a+b)*0.5
+        f.Position=UDim2.fromOffset(m.X,m.Y)
+        f.Size=UDim2.fromOffset(d.Magnitude,1.5)
+        f.Rotation=math.deg(math.atan2(d.Y,d.X))
+        f.BackgroundColor3=color
+        f.BackgroundTransparency=alpha
+        f.Visible=true
+    end
+    local function render()
+        used=0
+        local camera=Workspace.CurrentCamera
+        if camera then
+            for _,plr in ipairs(Players:GetPlayers()) do
+                local char=plr.Character
+                if plr~=player and char and char.Parent then
+                    local role=char:FindFirstChild("BeastPowers") and "Beast" or "Survivor"
+                    local color=ESPConfig["V2"..role.."Outline"]
+                    local alpha=ESPConfig["V2"..role.."OutlineTransparency"]
+                    local polys={}
+                    for _,part in ipairs(char:GetChildren()) do
+                        if part:IsA("BasePart") and part.Name~="HumanoidRootPart" and part.Transparency<1 then
+                            local poly=polygon(part,camera)
+                            if poly and #poly>=3 then polys[#polys+1]=poly end
+                        end
+                    end
+                    if alpha<1 then
+                        for i,poly in ipairs(polys) do
+                            for j,a in ipairs(poly) do
+                                local b=poly[j%#poly+1]
+                                local intervals={{0,1}}
+                                for k,other in ipairs(polys) do
+                                    if k~=i then
+                                        local lo,hi=covered(a,b,other)
+                                        if lo then
+                                            local nextIntervals={}
+                                            for _,r in ipairs(intervals) do
+                                                if hi<=r[1] or lo>=r[2] then nextIntervals[#nextIntervals+1]=r
+                                                else
+                                                    if lo>r[1] then nextIntervals[#nextIntervals+1]={r[1],lo} end
+                                                    if hi<r[2] then nextIntervals[#nextIntervals+1]={hi,r[2]} end
+                                                end
+                                            end
+                                            intervals=nextIntervals
+                                            if #intervals==0 then break end
+                                        end
+                                    end
+                                end
+                                for _,r in ipairs(intervals) do line(a:Lerp(b,r[1]),a:Lerp(b,r[2]),color,alpha) end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for i=used+1,#pool do pool[i].Visible=false end
+    end
+    local function stop()
+        if connection then connection:Disconnect(); connection=nil end
+        if layer then layer:Destroy(); layer=nil end
+        table.clear(pool)
+    end
+    screenGui.Destroying:Connect(stop)
+    table.insert(State.Pages[10].items,10,{type="toggle",title="Player ESP V3",description="Experimental: contorno geometrico 2D. Usa as cores Outline do V2.",isOn=false,callback=function(v)
+        stop()
+        if not v then return end
+        layer=Instance.new("Frame")
+        layer.Name="PlayerESPV3"
+        layer.Size=UDim2.fromScale(1,1)
+        layer.BackgroundTransparency=1
+        layer.ClipsDescendants=true
+        layer.ZIndex=3
+        layer.Parent=screenGui
+        connection=RunService.RenderStepped:Connect(function()
+            local ok,err=pcall(render)
+            if not ok then stop(); warn("[WessH V3] "..tostring(err)) end
+        end)
     end})
 end)()
 
