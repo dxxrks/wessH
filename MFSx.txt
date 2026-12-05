@@ -4205,164 +4205,21 @@ end)
 print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
--- Player ESP V2: independent viewport renderer, experimental.
+-- Player ESP V3: projected polygon union boundary (experimental).
 ;(function()
-    local enabled = false
-    for _, role in ipairs({"Survivor", "Beast"}) do
-        local prefix = "V2" .. role
-        ESPConfig[prefix .. "Fill"] = ESPConfig[role .. "Fill"]
-        ESPConfig[prefix .. "Outline"] = ESPConfig[role .. "Outline"]
-        ESPConfig[prefix .. "FillTransparency"] = 0.55
-        ESPConfig[prefix .. "OutlineTransparency"] = 0
-    end
-    local records = {}
-    local view, cam, world, connection, outlineView, outlineWorld
-    local function initialize()
-    view = Instance.new("ViewportFrame")
-    view.Name = "PlayerESPV2"
-    view.Size = UDim2.fromScale(1, 1)
-    view.BackgroundTransparency = 1
-    view.Ambient = Color3.new(1,1,1)
-    view.LightColor = Color3.new(0,0,0)
-    view.ZIndex = 1
-    view.Visible = false
-    view.Parent = screenGui
-    cam = Instance.new("Camera", view)
-    view.CurrentCamera = cam
-    world = Instance.new("WorldModel", view)
-    outlineView = view:Clone()
-    outlineView:ClearAllChildren()
-    outlineView.Name = "PlayerESPV2Outline"
-    outlineView.ZIndex = 1
-    view.ZIndex = 2
-    outlineView.CurrentCamera = cam
-    outlineWorld = Instance.new("WorldModel", outlineView)
-    outlineView.Parent = screenGui
-    end
-    local function clear()
-        if world then world:ClearAllChildren() end
-        if outlineWorld then outlineWorld:ClearAllChildren() end
-        table.clear(records)
-    end
-    local function copyPart(part, parent)
-        local old = part.Archivable
-        part.Archivable = true
-        local clone = part:Clone()
-        part.Archivable = old
-        if not clone then return end
-        for _, child in ipairs(clone:GetChildren()) do
-            if not child:IsA("SpecialMesh") then child:Destroy() end
-        end
-        if clone:IsA("MeshPart") then clone.TextureID = "" end
-        local mesh = clone:FindFirstChildOfClass("SpecialMesh")
-        if mesh then mesh.TextureId = ""; mesh.VertexColor = Vector3.new(1,1,1) end
-        clone.Anchored = true
-        clone.CanCollide = false
-        clone.CanTouch = false
-        clone.CanQuery = false
-        clone.Material = Enum.Material.SmoothPlastic
-        clone.Reflectance = 0
-        clone.LocalTransparencyModifier = 0
-        clone.Parent = parent
-        return clone
-    end
-    local function render()
-        if not enabled then return end
-        local current = Workspace.CurrentCamera
-        if not current then return end
-        cam.CFrame = current.CFrame
-        cam.FieldOfView = current.FieldOfView
-        local seen = {}
-        for _, plr in ipairs(Players:GetPlayers()) do
-            local char = plr.Character
-            if plr ~= player and char and char.Parent then
-                local beast = char:FindFirstChild("BeastPowers") ~= nil
-                local prefix = beast and "V2Beast" or "V2Survivor"
-                local color = ESPConfig[prefix .. "Fill"]
-                local alpha = ESPConfig[prefix .. "FillTransparency"]
-                for _, part in ipairs(char:GetChildren()) do
-                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and part.Transparency < 1 then
-                        seen[part] = true
-                        local record = records[part]
-                        if not record then
-                            record = {fill = copyPart(part, world), outline = copyPart(part, outlineWorld)}
-                            records[part] = record
-                        end
-                        local clone = record.fill
-                        if record.outline then
-                            record.outline.CFrame = part.CFrame
-                            record.outline.Size = part.Size + Vector3.new(0.06,0.06,0.06)
-                            record.outline.Color = ESPConfig[prefix .. "Outline"]
-                            record.outline.Transparency = ESPConfig[prefix .. "OutlineTransparency"]
-                        end
-                        if clone then
-                            clone.CFrame = part.CFrame
-                            clone.Size = part.Size
-                            clone.Color = color
-                            clone.Transparency = alpha
-                        end
-                    end
-                end
-            end
-        end
-        for part, clone in pairs(records) do
-            if not seen[part] then if clone.fill then clone.fill:Destroy() end; if clone.outline then clone.outline:Destroy() end; records[part] = nil end
-        end
-    end
-    screenGui.Destroying:Connect(function() if connection then connection:Disconnect() end; clear() end)
     local items = {}
     for _, role in ipairs({"Survivor", "Beast"}) do
-        table.insert(items, {type="label", title="V2 " .. string.upper(role)})
-        for _, channel in ipairs({"Fill", "Outline"}) do
-            local key = "V2" .. role .. channel
-            table.insert(items, {type="colorpicker", title=role .. " " .. channel, defaultColor=ESPConfig[key], getColor=function() return ESPConfig[key] end, callback=function(c) ESPConfig[key]=c end})
-            local alphaKey = key .. "Transparency"
-            table.insert(items, {type="slider", title=role .. " " .. channel .. " Transparency", minValue=0,maxValue=100,defaultValue=ESPConfig[alphaKey]*100,callback=function(v) ESPConfig[alphaKey]=v/100 end})
-        end
+        local key = "V3" .. role .. "Outline"
+        local alphaKey = key .. "Transparency"
+        ESPConfig[key] = ESPConfig[role .. "Outline"]
+        ESPConfig[alphaKey] = 0
+        table.insert(items, {type="label", title=string.upper(role)})
+        table.insert(items, {type="colorpicker", title=role .. " Outline", defaultColor=ESPConfig[key], getColor=function() return ESPConfig[key] end, callback=function(c) ESPConfig[key]=c end})
+        table.insert(items, {type="slider", title=role .. " Outline Transparency", minValue=0, maxValue=100, defaultValue=0, callback=function(v) ESPConfig[alphaKey]=v/100 end})
         table.insert(items, {type="separator"})
     end
     addPage(18, items)
-    table.insert(State.Pages[10].items, 2, {type="page", title="ESP V2 Customization", targetPage=18})
-    table.insert(State.Pages[10].items, 9, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
-        if v then
-            local ok, err = pcall(function()
-                if not view then initialize() end
-                view.Visible = true
-                outlineView.Visible = true
-                enabled = true
-                if not connection then
-                    connection = RunService.RenderStepped:Connect(function()
-                        local success, failure = pcall(render)
-                        if not success then
-                            enabled = false
-                            view.Visible = false
-                            outlineView.Visible = false
-                            connection:Disconnect(); connection = nil
-                            clear()
-                            warn("[WessH V2] " .. tostring(failure))
-                        end
-                    end)
-                end
-            end)
-            if not ok then
-                enabled = false
-                if outlineView then outlineView:Destroy(); outlineView = nil end
-                if view then view:Destroy(); view = nil end
-                warn("[WessH V2] " .. tostring(err))
-            end
-        else
-            enabled = false
-            if connection then connection:Disconnect(); connection = nil end
-            if view then view.Visible = false end
-            if outlineView then outlineView.Visible = false end
-            clear()
-        end
-    end})
-end)()
-
-
--- Player ESP V3: projected polygon union boundary (experimental).
-;(function()
+    table.insert(State.Pages[10].items, 2, {type="page", title="ESP V3 Customization", targetPage=18})
     local layer, connection
     local pool = {}
     local used = 0
@@ -4436,8 +4293,8 @@ end)()
                 local char=plr.Character
                 if plr~=player and char and char.Parent then
                     local role=char:FindFirstChild("BeastPowers") and "Beast" or "Survivor"
-                    local color=ESPConfig["V2"..role.."Outline"]
-                    local alpha=ESPConfig["V2"..role.."OutlineTransparency"]
+                    local color=ESPConfig["V3"..role.."Outline"]
+                    local alpha=ESPConfig["V3"..role.."OutlineTransparency"]
                     local polys={}
                     for _,part in ipairs(char:GetChildren()) do
                         if part:IsA("BasePart") and part.Name~="HumanoidRootPart" and part.Transparency<1 then
@@ -4482,7 +4339,7 @@ end)()
         table.clear(pool)
     end
     screenGui.Destroying:Connect(stop)
-    table.insert(State.Pages[10].items,10,{type="toggle",title="Player ESP V3",description="Experimental: contorno geometrico 2D. Usa as cores Outline do V2.",isOn=false,callback=function(v)
+    table.insert(State.Pages[10].items,9,{type="toggle",title="Player ESP V3",description="Contorno geometrico 2D com cores personalizaveis.",isOn=false,callback=function(v)
         stop()
         if not v then return end
         layer=Instance.new("Frame")
