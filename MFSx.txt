@@ -4208,8 +4208,15 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 -- Player ESP V2: independent viewport renderer, experimental.
 ;(function()
     local enabled = false
+    for _, role in ipairs({"Survivor", "Beast"}) do
+        local prefix = "V2" .. role
+        ESPConfig[prefix .. "Fill"] = ESPConfig[role .. "Fill"]
+        ESPConfig[prefix .. "Outline"] = ESPConfig[role .. "Outline"]
+        ESPConfig[prefix .. "FillTransparency"] = 0.55
+        ESPConfig[prefix .. "OutlineTransparency"] = 0
+    end
     local records = {}
-    local view, cam, world, connection
+    local view, cam, world, connection, outlineView, outlineWorld
     local function initialize()
     view = Instance.new("ViewportFrame")
     view.Name = "PlayerESPV2"
@@ -4223,9 +4230,18 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
     cam = Instance.new("Camera", view)
     view.CurrentCamera = cam
     world = Instance.new("WorldModel", view)
+    outlineView = view:Clone()
+    outlineView:ClearAllChildren()
+    outlineView.Name = "PlayerESPV2Outline"
+    outlineView.ZIndex = 1
+    view.ZIndex = 2
+    outlineView.CurrentCamera = cam
+    outlineWorld = Instance.new("WorldModel", outlineView)
+    outlineView.Parent = screenGui
     end
     local function clear()
         if world then world:ClearAllChildren() end
+        if outlineWorld then outlineWorld:ClearAllChildren() end
         table.clear(records)
     end
     local function copyPart(part, parent)
@@ -4261,13 +4277,24 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             local char = plr.Character
             if plr ~= player and char and char.Parent then
                 local beast = char:FindFirstChild("BeastPowers") ~= nil
-                local color = beast and ESPConfig.BeastOutline or ESPConfig.SurvivorOutline
-                local alpha = beast and ESPConfig.BeastOutlineTransparency or ESPConfig.SurvivorOutlineTransparency
+                local prefix = beast and "V2Beast" or "V2Survivor"
+                local color = ESPConfig[prefix .. "Fill"]
+                local alpha = ESPConfig[prefix .. "FillTransparency"]
                 for _, part in ipairs(char:GetChildren()) do
                     if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and part.Transparency < 1 then
                         seen[part] = true
-                        local clone = records[part]
-                        if not clone then clone = copyPart(part, world); records[part] = clone end
+                        local record = records[part]
+                        if not record then
+                            record = {fill = copyPart(part, world), outline = copyPart(part, outlineWorld)}
+                            records[part] = record
+                        end
+                        local clone = record.fill
+                        if record.outline then
+                            record.outline.CFrame = part.CFrame
+                            record.outline.Size = part.Size + Vector3.new(0.06,0.06,0.06)
+                            record.outline.Color = ESPConfig[prefix .. "Outline"]
+                            record.outline.Transparency = ESPConfig[prefix .. "OutlineTransparency"]
+                        end
                         if clone then
                             clone.CFrame = part.CFrame
                             clone.Size = part.Size
@@ -4279,15 +4306,29 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             end
         end
         for part, clone in pairs(records) do
-            if not seen[part] then clone:Destroy(); records[part] = nil end
+            if not seen[part] then if clone.fill then clone.fill:Destroy() end; if clone.outline then clone.outline:Destroy() end; records[part] = nil end
         end
     end
     screenGui.Destroying:Connect(function() if connection then connection:Disconnect() end; clear() end)
-    table.insert(State.Pages[10].items, 8, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
+    local items = {}
+    for _, role in ipairs({"Survivor", "Beast"}) do
+        table.insert(items, {type="label", title="V2 " .. string.upper(role)})
+        for _, channel in ipairs({"Fill", "Outline"}) do
+            local key = "V2" .. role .. channel
+            table.insert(items, {type="colorpicker", title=role .. " " .. channel, defaultColor=ESPConfig[key], getColor=function() return ESPConfig[key] end, callback=function(c) ESPConfig[key]=c end})
+            local alphaKey = key .. "Transparency"
+            table.insert(items, {type="slider", title=role .. " " .. channel .. " Transparency", minValue=0,maxValue=100,defaultValue=ESPConfig[alphaKey]*100,callback=function(v) ESPConfig[alphaKey]=v/100 end})
+        end
+        table.insert(items, {type="separator"})
+    end
+    addPage(18, items)
+    table.insert(State.Pages[10].items, 2, {type="page", title="ESP V2 Customization", targetPage=18})
+    table.insert(State.Pages[10].items, 9, {type="toggle", title="Player ESP V2", description="Experimental: silhueta 3D em camada independente.", isOn=false, callback=function(v)
         if v then
             local ok, err = pcall(function()
                 if not view then initialize() end
                 view.Visible = true
+                outlineView.Visible = true
                 enabled = true
                 if not connection then
                     connection = RunService.RenderStepped:Connect(function()
@@ -4295,6 +4336,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                         if not success then
                             enabled = false
                             view.Visible = false
+                            outlineView.Visible = false
                             connection:Disconnect(); connection = nil
                             clear()
                             warn("[WessH V2] " .. tostring(failure))
@@ -4304,6 +4346,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             end)
             if not ok then
                 enabled = false
+                if outlineView then outlineView:Destroy(); outlineView = nil end
                 if view then view:Destroy(); view = nil end
                 warn("[WessH V2] " .. tostring(err))
             end
@@ -4311,6 +4354,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
             enabled = false
             if connection then connection:Disconnect(); connection = nil end
             if view then view.Visible = false end
+            if outlineView then outlineView.Visible = false end
             clear()
         end
     end})
