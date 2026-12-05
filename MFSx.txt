@@ -2141,62 +2141,6 @@ local BlackFogSavedColor = Lighting.FogColor
 local BlackFogSkies = {}
 local BlackFogSkyConnections = {}
 local BlackFogCreatedSky = nil
--- Blackfog Distance: 0 mantém a neblina preta original; valores maiores reduzem
--- somente a obstrução atmosférica, sem clarear a cor do céu ou a iluminação.
-local BlackFogDistanceEnabled = false
-local BlackFogDistanceValue = 0
-local BlackFogSavedFogRange = nil
-
-local function updateBlackFogDistance()
-    if not BlackFogDistanceEnabled or not FeatureState.BlackFog then return end
-    local t = math.clamp(BlackFogDistanceValue / 100, 0, 1)
-    -- Reduz Density/Haze progressivamente, preservando Color/Decay pretos.
-    for atmosphere in pairs(BlackFogAtmospheres) do
-        if atmosphere and atmosphere.Parent then
-            pcall(function()
-                atmosphere.Density = 0.35 * (1 - t)
-                atmosphere.Haze = 10 * (1 - t)
-                atmosphere.Glare = 0
-                atmosphere.Color = Color3.new(0, 0, 0)
-                atmosphere.Decay = Color3.new(0, 0, 0)
-            end)
-        end
-    end
-    -- Estende o alcance do fog sem mudar sua cor preta.
-    local baseStart = BlackFogSavedFogRange and BlackFogSavedFogRange.Start or 10
-    local baseEnd = BlackFogSavedFogRange and BlackFogSavedFogRange.End or 1000
-    Lighting.FogStart = baseStart
-    Lighting.FogEnd = math.max(baseEnd, 1000000 * t)
-    Lighting.FogColor = Color3.new(0, 0, 0)
-end
-
-local function setBlackFogDistanceEnabled(enabled)
-    BlackFogDistanceEnabled = enabled == true
-    if BlackFogDistanceEnabled then
-        if not BlackFogSavedFogRange then
-            BlackFogSavedFogRange = {Start = Lighting.FogStart, End = Lighting.FogEnd}
-        end
-        updateBlackFogDistance()
-    else
-        if BlackFogSavedFogRange then
-            Lighting.FogStart = BlackFogSavedFogRange.Start
-            Lighting.FogEnd = BlackFogSavedFogRange.End
-        end
-        -- Ao desligar o calibrador, restaura a densidade/haze definidos pelo Blackfog.
-        if FeatureState.BlackFog then
-            for atmosphere in pairs(BlackFogAtmospheres) do
-                if atmosphere and atmosphere.Parent then
-                    pcall(function() atmosphere.Density = 0.35; atmosphere.Haze = 10 end)
-                end
-            end
-        end
-    end
-end
-
-local function setBlackFogDistance(value)
-    BlackFogDistanceValue = math.clamp(tonumber(value) or 0, 0, 100)
-    updateBlackFogDistance()
-end
 local BlackSkyAsset = nil
 local BlackSkyFaces = {"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"}
 
@@ -2267,7 +2211,6 @@ local function applyBlackFogAtmosphere(obj)
         obj.Haze = 10
         obj.Glare = 0
     end)
-    if BlackFogDistanceEnabled then task.defer(updateBlackFogDistance) end
 end
 
 local function setBlackFog(enabled)
@@ -2275,7 +2218,6 @@ local function setBlackFog(enabled)
     FeatureState.BlackFog = enabled
     if enabled then
         BlackFogSavedColor = Lighting.FogColor
-        BlackFogSavedFogRange = {Start = Lighting.FogStart, End = Lighting.FogEnd}
         Lighting.FogColor = Color3.new(0, 0, 0)
         for _, obj in ipairs(Lighting:GetDescendants()) do
             if obj:IsA("Sky") then applyBlackFogSky(obj) end
@@ -2301,11 +2243,6 @@ local function setBlackFog(enabled)
     else
         if BlackFogConnection then BlackFogConnection:Disconnect(); BlackFogConnection = nil end
         Lighting.FogColor = BlackFogSavedColor
-        if BlackFogSavedFogRange then
-            Lighting.FogStart = BlackFogSavedFogRange.Start
-            Lighting.FogEnd = BlackFogSavedFogRange.End
-            BlackFogSavedFogRange = nil
-        end
         for sky, props in pairs(BlackFogSkies) do
             local connections = BlackFogSkyConnections[sky]
             if connections then
@@ -2545,12 +2482,6 @@ end
     return {
         setNoFog = setNoFog,
         setBlackFog = setBlackFog,
-        setBlackFogDistanceEnabled = setBlackFogDistanceEnabled,
-        setBlackFogDistance = setBlackFogDistance,
-        resetBlackFogDistance = function()
-            BlackFogDistanceValue = 0
-            setBlackFogDistance(0)
-        end,
         setAntiLag = setAntiLag,
         setNoLight = setNoLight,
         setFPSCap = setFPSCap,
@@ -3801,12 +3732,63 @@ addPage(15, {
 
 
 do
--- Calibrador de alcance do Blackfog: preserva a aparência escura e o céu preto.
+-- Calibragem visual de gama local. ColorCorrectionEffect nao expoe gamma puro;
+-- Experimental: exposicao, brilho e contraste; 1.00 como neutro.
+local GammaCorrection = Lighting:FindFirstChild("WessH_GammaCalibration")
+if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
+    GammaCorrection=Instance.new("ColorCorrectionEffect")
+    GammaCorrection.Name="WessH_GammaCalibration"
+    GammaCorrection.Parent=Lighting
+end
+-- O efeito inicia desligado; a gama so e aplicada pelo toggle.
+GammaCorrection.Enabled=false
+local GammaValue=1.37
+local GammaEnabled=false
+local GammaOriginalExposure=nil
+
+local function applyGammaCalibration(value)
+    GammaValue = math.clamp(tonumber(value) or 1.37, 0.5, 2.0)
+    if not GammaEnabled then return end
+
+    -- Aproximacao visual de curva gamma para Roblox:
+    -- mais exposicao nos meios-tons, mantendo contraste para nao lavar os pretos.
+    -- ColorCorrectionEffect nao oferece uma gamma ramp real como o Windows.
+    local adjustment = GammaValue - 1
+
+    GammaCorrection.Brightness = math.clamp(adjustment * 0.10, -0.08, 0.10)
+    GammaCorrection.Contrast = math.clamp(adjustment * 0.18, -0.12, 0.18)
+    GammaCorrection.Saturation = math.clamp(adjustment * 0.08, -0.08, 0.08)
+    GammaCorrection.TintColor = Color3.new(1, 1, 1)
+
+    Lighting.ExposureCompensation = math.clamp(
+        (GammaOriginalExposure or 0) + adjustment * 1.4,
+        -5, 5
+    )
+end
+
+local function setGammaEnabled(enabled)
+    enabled = enabled == true
+    if enabled and not GammaEnabled then
+        GammaOriginalExposure=Lighting.ExposureCompensation
+    end
+    GammaEnabled = enabled
+    if GammaEnabled then
+        applyGammaCalibration(GammaValue)
+        GammaCorrection.Enabled=true
+    else
+        GammaCorrection.Enabled=false
+        if GammaOriginalExposure ~= nil then
+            Lighting.ExposureCompensation=GammaOriginalExposure
+            GammaOriginalExposure=nil
+        end
+    end
+end
+
 addPage(2, {
-    {type="label", title="BLACKFOG DISTANCE"},
-    {type="toggle", title="Ativar calibrador de alcance", description="Reduz a obstrução da neblina preta sem clarear o mapa nem o céu.", isOn=false, callback=AdvancedFeatures.setBlackFogDistanceEnabled},
-    {type="slider", title="Enxergar mais longe", description="0 = Blackfog original; 100 = Density e Haze zerados e FogEnd ampliado. Requer Blackfog ativo.", defaultValue=0, minValue=0, maxValue=100, isFloating=false, callback=AdvancedFeatures.setBlackFogDistance},
-    {type="invoke", title="Resetar alcance", description="Volta ao Blackfog original.", callback=AdvancedFeatures.resetBlackFogDistance},
+    {type="label", title="CALIBRACAO DE VIDEO"},
+    {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
+    {type="slider", title="Ajustar gama", description="Ajuste combinado de meios-tons, exposicao e contraste para preservar os pretos. Valor inicial: 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
