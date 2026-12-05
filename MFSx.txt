@@ -2399,7 +2399,7 @@ local function setNoLight(enabled)
     end
 end
 
-local FPSCapValue=144
+local FPSCapValue=260
 local function setFPSCap(enabled)
     local capValue=tonumber(FPSCapValue)
     if enabled then
@@ -3719,7 +3719,7 @@ addPage(1, {
 
 addPage(15, {
     {type="toggle", title="Antilag", description="Reduz efeitos, texturas, reflexos e sombras localmente; ao desligar, restaura o que foi salvo.", callback=AdvancedFeatures.setAntiLag},
-    {type="textfield", title="FPS Cap Value", description="Valor numérico usado pelo Set FPS Cap (padrão: 144).", defaultValue="144", callback=function(v) FPSCapValue=tonumber(v) or FPSCapValue end},
+    {type="textfield", title="FPS Cap Value", description="Valor numérico usado pelo Set FPS Cap (padrão: 260).", defaultValue="260", callback=function(v) FPSCapValue=tonumber(v) or FPSCapValue end},
     {type="toggle", title="Set FPS Cap", description="Aplica o limite informado acima usando setfpscap quando disponível.", callback=AdvancedFeatures.setFPSCap},
     {type="invoke", title="TP", description="Abre a lista de jogadores; clique em um nome para teleportar até ele.", callback=AdvancedFeatures.openTeleportPlayerPopup},
     {type="invoke", title="Thirdp", description="Muda a câmera para terceira pessoa.", callback=function() player.CameraMode=Enum.CameraMode.Classic end},
@@ -4390,7 +4390,9 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                         end
                         volumes[#volumes+1]=corners
                     end
-                    if kind == "PC" and object:IsA("Model") then
+                    if (kind == "PC" or kind == "Tube") and object:IsA("Model") then
+                        -- PCs e cápsulas usam a mesma seleção por componentes principais.
+                        -- Para cápsulas, cada componente recebe amostragem arredondada.
                         local parts={}
                         for _,part in ipairs(object:GetDescendants()) do
                             if part:IsA("BasePart") and part.Transparency<0.95 then
@@ -4401,7 +4403,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
                         table.sort(parts,function(a,b) return a.weight>b.weight end)
                         for i=1,math.min(5,#parts) do
                             local part=parts[i].part
-                            volume(part.CFrame,part.Size,false)
+                            volume(part.CFrame,part.Size,kind=="Tube")
                         end
                     end
                     if #volumes==0 then volume(cf,size,kind=="Tube") end
