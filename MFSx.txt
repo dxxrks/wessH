@@ -3755,16 +3755,13 @@ local function applyGammaCalibration(value)
     -- Gamma 1.00 = neutro; valores acima de 1 clareiam progressivamente.
     local adjustment = GammaValue - 1
 
-    -- Aproximacao de curva tonal: eleva os meios-tons com moderacao,
-    -- preserva mais os pretos com contraste positivo e evita lavar a imagem.
-    -- Nao e uma gamma ramp por pixel: ColorCorrectionEffect nao expoe LUT/shader.
-    GammaCorrection.Brightness = math.clamp(adjustment * 0.16, -0.08, 0.16)
-    GammaCorrection.Contrast = math.clamp(adjustment * 0.42, -0.20, 0.42)
-    GammaCorrection.Saturation = math.clamp(adjustment * 0.05, -0.03, 0.05)
+    GammaCorrection.Brightness = math.clamp(adjustment * 0.42, -0.22, 0.42)
+    GammaCorrection.Contrast = math.clamp(-adjustment * 0.10, -0.10, 0.10)
+    GammaCorrection.Saturation = 0
     GammaCorrection.TintColor = Color3.new(1, 1, 1)
 
     Lighting.ExposureCompensation = math.clamp(
-        (GammaOriginalExposure or 0) + adjustment * 1.25,
+        (GammaOriginalExposure or 0) + adjustment * 2.8,
         -5, 5
     )
 end
@@ -3790,7 +3787,7 @@ end
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
     {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Aproximacao tonal inspirada na calibragem Gamma do Windows: clareia meios-tons com contraste para preservar pretos. Nao altera fog/atmosfera.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="slider", title="Ajustar gama", description="Clareia a imagem do jogo com Exposure e Brightness; nao altera fog ou atmosfera. 1.00 = neutro; 1.37 = clareamento forte.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
     {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
