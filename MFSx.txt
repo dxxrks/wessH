@@ -1179,21 +1179,10 @@ local RopeDebounce = {}
 local CrosshairSize, CrosshairGap, CrosshairThickness = 8, 5, 2
 -- Ajustes do ESP expostos na página ESP Customization.
 local ESPConfig = {
-    SurvivorFillNeon = false,
     SurvivorOutlineNeon = false,
-    BeastFillNeon = false,
     BeastOutlineNeon = false,
-    PCFillNeon = false,
-    PCOutlineNeon = false,
-    DoorFillNeon = false,
-    DoorOutlineNeon = false,
-    ExitFillNeon = false,
-    ExitOutlineNeon = false,
-    TubeFillNeon = false,
-    TubeOutlineNeon = false,
     BoxSurvivorOutlineNeon = false,
     BoxBeastOutlineNeon = false,
-    DoorPlayerPriority = true,
     ExitFill = Color3.fromRGB(70,255,110),
     ExitOutline = Color3.new(1,1,1),
     ExitFillTransparency = 0.55,
@@ -1223,6 +1212,8 @@ local ESPConfig = {
     TubeOutlineTransparency = 0,
     DoorFill = Color3.fromRGB(255, 190, 40),
     DoorOutline = Color3.fromRGB(255, 255, 255),
+    DoorOpenFill = Color3.fromRGB(50, 255, 100),
+    DoorOpenOutline = Color3.fromRGB(50, 255, 100),
     DoorFillTransparency = 0.82,
     DoorOutlineTransparency = 0.12,
 }
@@ -1894,7 +1885,15 @@ local function refreshMapESP(kind, enabled)
             highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
             highlight.FillTransparency = fillTransparency[kind] or 0.55
             highlight.OutlineTransparency = outlineTransparency[kind] or 0
-            highlight.DepthMode = (kind == "Door" and ESPConfig.DoorPlayerPriority) and Enum.HighlightDepthMode.Occluded or Enum.HighlightDepthMode.AlwaysOnTop
+            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            if kind == "Door" then
+                local trigger = object:FindFirstChild("DoorTrigger")
+                local sign = trigger and trigger:FindFirstChild("ActionSign")
+                if sign and sign:IsA("ValueBase") and sign.Value == 11 then
+                    highlight.FillColor = ESPConfig.DoorOpenFill
+                    highlight.OutlineColor = ESPConfig.DoorOpenOutline
+                end
+            end
         end
     end
 end
@@ -3364,91 +3363,31 @@ task.spawn(function()
     end
 end)
 
--- ESP experimental: geometria Neon local, sem alterar as pecas originais.
+-- ESP | Efeito luminoso experimental apenas nos outlines dos jogadores.
 do
-    local folder = Instance.new("Folder")
-    folder.Name = "WessHNeonVisuals"
-    folder.Parent = Workspace
-    local proxies = {}
     local bloom = Instance.new("BloomEffect")
     bloom.Name = "WessHNeonOutlineBloom"
     bloom.Intensity = 0.65
     bloom.Size = 18
     bloom.Threshold = 0.8
     bloom.Enabled = false
-    bloom.Parent = game:GetService("Lighting")
-    local function updateNeon()
-        local wanted = {}
-        local outlineActive = false
-        local function collect(h, prefix, outlineOnly)
-            if not h or not h.Parent or not h.Adornee or not h.Adornee.Parent then return end
-            if ESPConfig[prefix .. "OutlineNeon"] and h.OutlineTransparency < 1 then
-                outlineActive = true
-            end
-            if outlineOnly or not ESPConfig[prefix .. "FillNeon"] or h.FillTransparency >= 1 then return end
-            local target = h.Adornee
-            local parts = target:IsA("BasePart") and {target} or target:GetDescendants()
-            for _, part in ipairs(parts) do
-                if part:IsA("BasePart") and part.Transparency < 1 and part.Name ~= "HumanoidRootPart" then
-                    wanted[part] = {color = h.FillColor, transparency = math.max(part.Transparency, h.FillTransparency)}
-                end
-            end
+    bloom.Parent = Lighting
+    RunService.Heartbeat:Connect(function()
+        local active = false
+        local function check(plr, h, prefix)
+            if not h or not h.Parent or not h.Adornee or h.OutlineTransparency >= 1 then return end
+            local c = plr.Character
+            if not c then return end
+            local role = c:FindFirstChild("BeastPowers") and "Beast" or "Survivor"
+            if ESPConfig[prefix .. role .. "OutlineNeon"] then active = true end
         end
         if FeatureState.PlayerESP then
-            for plr, record in pairs(PlayerHighlights) do
-                local c = plr.Character
-                if c then collect(record[1], c:FindFirstChild("BeastPowers") and "Beast" or "Survivor", false) end
-            end
+            for plr, record in pairs(PlayerHighlights) do check(plr, record[1], "") end
         end
         if FeatureState.BoxESP then
-            for plr, h in pairs(BoxHighlights) do
-                local c = plr.Character
-                if c then collect(h, c:FindFirstChild("BeastPowers") and "BoxBeast" or "BoxSurvivor", true) end
-            end
+            for plr, h in pairs(BoxHighlights) do check(plr, h, "Box") end
         end
-        for _, h in pairs(MapHighlights) do
-            if h:IsA("Highlight") then
-                local kind = h:GetAttribute("WessHKind")
-                if kind then collect(h, kind, false) end
-            end
-        end
-        for part, proxy in pairs(proxies) do
-            if not wanted[part] or not part.Parent then proxy:Destroy(); proxies[part] = nil end
-        end
-        for part, style in pairs(wanted) do
-            local proxy = proxies[part]
-            if not proxy then
-                local ok, clone = pcall(function() return part:Clone() end)
-                if ok and clone then
-                    clone:ClearAllChildren()
-                    clone.Name = "NeonSurface"
-                    clone.Anchored = true
-                    clone.CanCollide = false
-                    clone.CanTouch = false
-                    clone.CanQuery = false
-                    clone.CastShadow = false
-                    clone.MaterialVariant = ""
-                    clone.Material = Enum.Material.Neon
-                    if clone:IsA("MeshPart") then clone.TextureID = "" end
-                    clone.Parent = folder
-                    proxy = clone
-                    proxies[part] = proxy
-                end
-            end
-            if proxy then
-                proxy.Size = part.Size * 1.005
-                proxy.CFrame = part.CFrame
-                proxy.Color = style.color
-                proxy.Transparency = style.transparency
-                proxy.LocalTransparencyModifier = 0
-            end
-        end
-        bloom.Enabled = outlineActive or next(proxies) ~= nil
-    end
-    local lastWarning = false
-    RunService.Heartbeat:Connect(function()
-        local ok, err = pcall(updateNeon)
-        if not ok and not lastWarning then lastWarning = true; warn("[WessH Neon] " .. tostring(err)) end
+        bloom.Enabled = active
     end)
 end
 
@@ -4210,13 +4149,11 @@ addPage(11, {
     {type="slider", title="Survivor Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.SurvivorFillTransparency=v/100; refreshPlayerESP() end},
     {type="slider", title="Survivor Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.SurvivorOutlineTransparency=v/100; refreshPlayerESP() end},
     {type="colorpicker", title="Survivor Fill", defaultColor=ESPConfig.SurvivorFill, getColor=function() return ESPConfig.SurvivorFill end, callback=function(c) ESPConfig.SurvivorFill=c; refreshPlayerESP() end},
-    {type="toggle", title="Survivor Fill Neon", isOn=false, callback=function(v) ESPConfig.SurvivorFillNeon=v end},
     {type="colorpicker", title="Survivor Outline", defaultColor=ESPConfig.SurvivorOutline, getColor=function() return ESPConfig.SurvivorOutline end, callback=function(c) ESPConfig.SurvivorOutline=c; refreshPlayerESP() end},
     {type="toggle", title="Survivor Outline Neon", isOn=false, callback=function(v) ESPConfig.SurvivorOutlineNeon=v end},
     {type="slider", title="Beast Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.BeastFillTransparency=v/100; refreshPlayerESP() end},
     {type="slider", title="Beast Outline Transparency", defaultValue=5,minValue=0,maxValue=100,callback=function(v) ESPConfig.BeastOutlineTransparency=v/100; refreshPlayerESP() end},
     {type="colorpicker", title="Beast Fill", defaultColor=ESPConfig.BeastFill, getColor=function() return ESPConfig.BeastFill end, callback=function(c) ESPConfig.BeastFill=c; refreshPlayerESP() end},
-    {type="toggle", title="Beast Fill Neon", isOn=false, callback=function(v) ESPConfig.BeastFillNeon=v end},
     {type="colorpicker", title="Beast Outline", defaultColor=ESPConfig.BeastOutline, getColor=function() return ESPConfig.BeastOutline end, callback=function(c) ESPConfig.BeastOutline=c; refreshPlayerESP() end},
     {type="toggle", title="Beast Outline Neon", isOn=false, callback=function(v) ESPConfig.BeastOutlineNeon=v end},
     {type="separator"},
@@ -4229,36 +4166,31 @@ addPage(11, {
     {type="slider", title="Box Beast Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.BoxBeastOutlineTransparency=v/100; for plr,h in pairs(BoxHighlights) do if h and h.Parent and plr.Character and plr.Character:FindFirstChild("BeastPowers") then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="DOOR ESP COLORS"},
-    {type="toggle", title="Door Player Priority", isOn=true, description="Mantem o Highlight original da porta em modo Occluded; jogadores continuam AlwaysOnTop.", callback=function(v) ESPConfig.DoorPlayerPriority=v; refreshMapESP("Door",FeatureState.DoorESP) end},
-    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillColor=c end end end},
-    {type="toggle", title="Door Fill Neon", isOn=false, callback=function(v) ESPConfig.DoorFillNeon=v end},
+    {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
-    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineColor=c end end end},
-    {type="toggle", title="Door Outline Neon", isOn=false, callback=function(v) ESPConfig.DoorOutlineNeon=v end},
+    {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
+    {type="separator"},
+    {type="label", title="OPEN DOOR COLORS"},
+    {type="colorpicker", title="Open Door Fill", defaultColor=ESPConfig.DoorOpenFill, getColor=function() return ESPConfig.DoorOpenFill end, callback=function(c) ESPConfig.DoorOpenFill=c; refreshMapESP("Door",FeatureState.DoorESP) end},
+    {type="colorpicker", title="Open Door Outline", defaultColor=ESPConfig.DoorOpenOutline, getColor=function() return ESPConfig.DoorOpenOutline end, callback=function(c) ESPConfig.DoorOpenOutline=c; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="separator"},
     {type="label", title="COMPUTER ESP COLORS"},
     {type="colorpicker", title="PC Fill", defaultColor=ESPConfig.PCFill, getColor=function() return ESPConfig.PCFill end, callback=function(c) ESPConfig.PCFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillColor=c end end end},
-    {type="toggle", title="PC Fill Neon", isOn=false, callback=function(v) ESPConfig.PCFillNeon=v end},
     {type="slider", title="PC Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="PC Outline", defaultColor=ESPConfig.PCOutline, getColor=function() return ESPConfig.PCOutline end, callback=function(c) ESPConfig.PCOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineColor=c end end end},
-    {type="toggle", title="PC Outline Neon", isOn=false, callback=function(v) ESPConfig.PCOutlineNeon=v end},
     {type="slider", title="PC Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="CAPSULE / TUBE ESP COLORS"},
     {type="colorpicker", title="Capsule Fill", defaultColor=ESPConfig.TubeFill, getColor=function() return ESPConfig.TubeFill end, callback=function(c) ESPConfig.TubeFill=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillColor=c end end end},
-    {type="toggle", title="Capsule Fill Neon", isOn=false, callback=function(v) ESPConfig.TubeFillNeon=v end},
     {type="slider", title="Capsule Fill Transparency", defaultValue=55,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeFillTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="Capsule Outline", defaultColor=ESPConfig.TubeOutline, getColor=function() return ESPConfig.TubeOutline end, callback=function(c) ESPConfig.TubeOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineColor=c end end end},
-    {type="toggle", title="Capsule Outline Neon", isOn=false, callback=function(v) ESPConfig.TubeOutlineNeon=v end},
     {type="slider", title="Capsule Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="EXIT ESP COLORS"},
     {type="colorpicker", title="Exit Fill", defaultColor=ESPConfig.ExitFill, getColor=function() return ESPConfig.ExitFill end, callback=function(c) ESPConfig.ExitFill=c end},
-    {type="toggle", title="Exit Fill Neon", isOn=false, callback=function(v) ESPConfig.ExitFillNeon=v end},
     {type="slider", title="Exit Fill Transparency", defaultValue=55, minValue=0,maxValue=100,callback=function(v) ESPConfig.ExitFillTransparency=v/100 end},
     {type="colorpicker", title="Exit Outline", defaultColor=ESPConfig.ExitOutline, getColor=function() return ESPConfig.ExitOutline end, callback=function(c) ESPConfig.ExitOutline=c end},
-    {type="toggle", title="Exit Outline Neon", isOn=false, callback=function(v) ESPConfig.ExitOutlineNeon=v end},
     {type="slider", title="Exit Outline Transparency", defaultValue=0, minValue=0,maxValue=100,callback=function(v) ESPConfig.ExitOutlineTransparency=v/100 end},
 })
 
