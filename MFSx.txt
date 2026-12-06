@@ -965,7 +965,7 @@ local function loadPage(pageNumber, fromBack)
     -- Guarda a página atual para que a seta funcione como Voltar do celular.
     -- O histórico só é alterado em navegação normal, nunca ao voltar.
     if not fromBack and State.CurrentPage ~= pageNumber then
-        table.insert(State.PageHistory, State.CurrentPage)
+        table.insert(State.PageHistory, {page=State.CurrentPage, position=scroll.CanvasPosition})
     end
 
     State.CurrentPage = pageNumber
@@ -1084,9 +1084,15 @@ end
 closeBtn.Activated:Connect(closeMenu)
 backBtn.Activated:Connect(function()
     while #State.PageHistory > 0 do
-        local previousPage = table.remove(State.PageHistory)
-        if State.Pages[previousPage] then
+        local previous = table.remove(State.PageHistory)
+        local previousPage = type(previous)=="table" and previous.page or previous
+        if previousPage ~= State.CurrentPage and State.Pages[previousPage] then
             loadPage(previousPage, true)
+            if type(previous)=="table" then
+                task.defer(function()
+                    if State.CurrentPage==previousPage then scroll.CanvasPosition=previous.position end
+                end)
+            end
             return
         end
     end
@@ -3974,11 +3980,18 @@ local function listConfigs()
     table.sort(names)
     return names
 end
-local function loadConfig(name)
+local function loadConfig(name, defaults)
+    local cfg
+    if defaults then
+        cfg=defaults
+        table.clear(State.Values)
+    else
     name=safeConfigName(name)
     if name=="" or type(readfile)~="function" or type(isfile)~="function" or not isfile(configPath(name)) then notify("Perfil não encontrado. Confira o nome."); return end
-    local ok,cfg=pcall(function() return HttpService:JSONDecode(readfile(configPath(name))) end)
-    if not ok or type(cfg)~="table" then notify("Arquivo de perfil inválido."); return end
+    local ok,decoded=pcall(function() return HttpService:JSONDecode(readfile(configPath(name))) end)
+    if not ok or type(decoded)~="table" then notify("Arquivo de perfil inválido."); return end
+    cfg=decoded
+    end
     for k,v in pairs(cfg.timers or {}) do if TimerSettings[k]~=nil then TimerSettings[k]=v end end
     for k,v in pairs(cfg.esp or {}) do if ESPConfig[k]~=nil then ESPConfig[k]=typeof(ESPConfig[k])=="Color3" and arrayToColor(v,ESPConfig[k]) or v end end
     for kind,style in pairs(cfg.progress or {}) do
@@ -4027,7 +4040,7 @@ local function loadConfig(name)
     if crosshairGui then crosshairGui.Visible=FeatureState.Crosshair==true; updateCrosshair() end
     refreshPlayerESP()
     refreshMapESP("PC",FeatureState.PCESP); refreshMapESP("Tube",FeatureState.TubeESP); refreshMapESP("Door",FeatureState.DoorESP); refreshMapESP("Exit",FeatureState.ExitESP)
-    notify("Perfil '"..name.."' carregado.")
+    notify(defaults and "Configuracoes padrao restauradas." or ("Perfil '"..name.."' carregado."))
 end
 local function overwriteConfig(name)
     name=safeConfigName(name)
@@ -4199,6 +4212,11 @@ addPage(14, {
     {type="textfield", title="Nome do perfil", description="Use o mesmo nome para carregar ou sobrescrever.", defaultValue="Default"},
     {type="invoke", title="Salvar perfil", description="Cria ou atualiza o arquivo com este nome.", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); saveConfig(item and item.getValue and item.getValue() or "") end},
     {type="invoke", title="Carregar perfil", description="Carrega somente o perfil selecionado na Lista de Perfis.", callback=function() if not selectedProfile then notify("Selecione um perfil na Lista de Perfis antes de carregar."); return end; loadConfig(selectedProfile) end},
+    {type="invoke", title="Descarregar perfil / Restaurar padroes", description="Restaura as configuracoes iniciais sem excluir os perfis salvos.", callback=function()
+        if not State.FactoryConfig then notify("Aguarde a inicializacao do hub."); return end
+        selectedProfile=nil
+        loadConfig("", State.FactoryConfig)
+    end},
     {type="invoke", title="Sobrescrever perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); overwriteConfig(item and item.getValue and item.getValue() or "") end},
     {type="invoke", title="Excluir perfil", callback=function() local item=_G.XelahotUI and _G.XelahotUI.getItem("Nome do perfil"); local name=item and item.getValue and item.getValue() or ""; deleteConfig(name); if safeConfigName(name)==selectedProfile then selectedProfile=nil end end},
     {type="invoke", title="Lista de Perfis", description="Abre uma janela para selecionar o perfil que será carregado.", callback=openProfileListPopup},
@@ -4716,6 +4734,7 @@ task.defer(function()
     local ok, result = pcall(setCustomGameSounds, true)
     State.Values["6:Passos + Som do Pulo"] = ok and result == true
     if not ok then notify("Falha ao ativar os sons personalizados: " .. tostring(result)) end
+    State.FactoryConfig = buildConfig()
 end)
 
 -- API local para outros LocalScripts do mesmo contexto cliente.
