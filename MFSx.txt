@@ -383,26 +383,7 @@ local function makeToggle(key, data)
     end
 
     local item = itemBase("Toggle_" .. data.title, Theme.itemH, value)
-    -- Native vector-like line icons, no external asset dependency.
-    local glyphs = {
-        eye={{2,10,10,4},{10,4,18,10},{18,10,10,16},{10,16,2,10},{8,10,10,8},{10,8,12,10},{12,10,10,12},{10,12,8,10}},
-        box={{3,5,10,2},{10,2,17,5},{17,5,17,15},{17,15,10,18},{10,18,3,15},{3,15,3,5},{3,5,10,9},{10,9,17,5},{10,9,10,18}},
-        timer={{7,2,13,2},{10,2,10,5},{5,5,15,5},{15,5,18,10},{18,10,15,16},{15,16,5,16},{5,16,2,10},{2,10,5,5},{10,7,10,11},{10,11,14,11}},
-        chart={{3,3,3,17},{3,17,18,17},{7,14,7,10},{11,14,11,6},{15,14,15,3}},
-        camera={{2,5,14,5},{14,5,14,15},{14,15,2,15},{2,15,2,5},{14,8,18,5},{18,5,18,15},{18,15,14,12}},
-        light={{10,2,10,5},{10,15,10,18},{2,10,5,10},{15,10,18,10},{5,5,7,7},{13,13,15,15},{5,15,7,13},{13,7,15,5}},
-        audio={{2,7,6,7},{6,7,11,3},{11,3,11,17},{11,17,6,13},{6,13,2,13},{2,13,2,7},{14,6,17,10},{17,10,14,14}},
-        folder={{2,5,8,5},{8,5,10,7},{10,7,18,7},{18,7,18,16},{18,16,2,16},{2,16,2,5}},
-        settings={{3,5,17,5},{3,10,17,10},{3,15,17,15},{7,3,7,7},{13,8,13,12},{8,13,8,17}},
-        monitor={{2,3,18,3},{18,3,18,14},{18,14,2,14},{2,14,2,3},{10,14,10,18},{6,18,14,18}},
-    }
-    local segments = glyphs[data.icon or "settings"] or glyphs.settings
-    local holder = create("Frame", {Size=UDim2.fromOffset(20,20), Position=UDim2.new(0,8,0.5,-10), BackgroundTransparency=1, ZIndex=54}, item)
-    for _, seg in ipairs(segments) do
-        local dx,dy=seg[3]-seg[1],seg[4]-seg[2]
-        create("Frame", {AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.fromOffset((seg[1]+seg[3])/2,(seg[2]+seg[4])/2), Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),1.3), Rotation=math.deg(math.atan2(dy,dx)), BackgroundColor3=Theme.text, BorderSizePixel=0, ZIndex=54}, holder)
-    end
-    makeLabel(item, data.title, UDim2.new(1, -65, 1, 0), UDim2.fromOffset(34, 0))
+    makeLabel(item, data.title, UDim2.new(1, -42, 1, 0), UDim2.fromOffset(10, 0))
     showInfo(item, data.description)
 
     local clickArea = create("TextButton", {
@@ -899,7 +880,31 @@ end
 
 local function makePageItem(key, data)
     local item = itemBase("Page_" .. data.title, Theme.itemH, false)
-    makeLabel(item, data.title, UDim2.new(1, -42, 1, 0), UDim2.fromOffset(10, 0))
+    local iconOk = false
+    if data.icon then
+        iconOk = pcall(function()
+            -- Native vector-like line icons, no external asset dependency.
+            local glyphs = {
+                eye={{2,10,10,4},{10,4,18,10},{18,10,10,16},{10,16,2,10},{8,10,10,8},{10,8,12,10},{12,10,10,12},{10,12,8,10}},
+                box={{3,5,10,2},{10,2,17,5},{17,5,17,15},{17,15,10,18},{10,18,3,15},{3,15,3,5},{3,5,10,9},{10,9,17,5},{10,9,10,18}},
+                timer={{7,2,13,2},{10,2,10,5},{5,5,15,5},{15,5,18,10},{18,10,15,16},{15,16,5,16},{5,16,2,10},{2,10,5,5},{10,7,10,11},{10,11,14,11}},
+                chart={{3,3,3,17},{3,17,18,17},{7,14,7,10},{11,14,11,6},{15,14,15,3}},
+                camera={{2,5,14,5},{14,5,14,15},{14,15,2,15},{2,15,2,5},{14,8,18,5},{18,5,18,15},{18,15,14,12}},
+                light={{10,2,10,5},{10,15,10,18},{2,10,5,10},{15,10,18,10},{5,5,7,7},{13,13,15,15},{5,15,7,13},{13,7,15,5}},
+                audio={{2,7,6,7},{6,7,11,3},{11,3,11,17},{11,17,6,13},{6,13,2,13},{2,13,2,7},{14,6,17,10},{17,10,14,14}},
+                folder={{2,5,8,5},{8,5,10,7},{10,7,18,7},{18,7,18,16},{18,16,2,16},{2,16,2,5}},
+                settings={{3,5,17,5},{3,10,17,10},{3,15,17,15},{7,3,7,7},{13,8,13,12},{8,13,8,17}},
+                monitor={{2,3,18,3},{18,3,18,14},{18,14,2,14},{2,14,2,3},{10,14,10,18},{6,18,14,18}},
+            }
+            local segments = glyphs[data.icon or "settings"] or glyphs.settings
+            local holder = create("Frame", {Size=UDim2.fromOffset(20,20), Position=UDim2.new(0,8,0.5,-10), BackgroundTransparency=1, ZIndex=54}, item)
+            for _, seg in ipairs(segments) do
+                local dx,dy=seg[3]-seg[1],seg[4]-seg[2]
+                create("Frame", {AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.fromOffset((seg[1]+seg[3])/2,(seg[2]+seg[4])/2), Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),1.3), Rotation=math.deg(math.atan2(dy,dx)), BackgroundColor3=Theme.text, BorderSizePixel=0, ZIndex=54}, holder)
+            end
+        end)
+    end
+    makeLabel(item, data.title, UDim2.new(1, iconOk and -65 or -42, 1, 0), UDim2.fromOffset(iconOk and 34 or 10, 0))
 
     if hasIcon(Icons.arrowIn) then
         create("ImageLabel", {
@@ -4579,7 +4584,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 end)()
 
 -- Reorganize existing descriptors only, retaining callbacks and profile keys.
-do
+;(function()
     local old = {}
     for n,page in pairs(State.Pages) do
         old[n] = page.items
@@ -4591,7 +4596,7 @@ do
     local function label(title) return {type="label",title=title} end
     local function take(n, predicate)
         local result={}
-        for _,d in ipairs(old[n]) do
+        for _,d in ipairs(old[n] or {}) do
             if d.type~="label" and d.type~="separator" and predicate(d) then table.insert(result,d) end
         end
         return result
@@ -4601,7 +4606,6 @@ do
         local set={} for _,t in ipairs({...}) do set[t]=true end
         return function(d) return set[d.title]==true end
     end
-    local function all(d) return true end
     local objects=titles("Computer ESP","Tube ESP","Door ESP","Exit ESP","Refresh Map ESP")
     local objectColors=function(d) return d.title:find("Door",1,true) or d.title:find("PC ",1,true) or d.title:find("Capsule",1,true) or d.title:find("Exit",1,true) end
     addPage(19,take(11,objectColors))
@@ -4627,7 +4631,7 @@ do
         {type="separator"},label("ADVANCED"),nav("Performance",23,"chart"),nav("Camera",24,"camera"),nav("Movement / TP",28,"settings"),nav("Lighting",25,"light"),nav("Audio",26,"audio"),nav("Visual",16,"eye"),nav("HUD / Crosshair",29,"monitor"),
         {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Display Calibration",2,"monitor"),nav("Profiles",14,"folder"),
     })
-end
+end)()
 
 loadPage(1)
 
