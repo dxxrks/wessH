@@ -1973,7 +1973,69 @@ local function refreshMapESP(kind, enabled)
     end
 
     for _, object in ipairs(currentObjects) do
-        do
+        if kind == "Door" then
+            -- Select the largest thin vertical panel, excluding triggers and frames.
+            local panel, best = nil, 0
+            for _, part in ipairs(object:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    local name = string.lower(part.Name)
+                    local size = part.Size
+                    local width, depth = math.max(size.X, size.Z), math.min(size.X, size.Z)
+                    if not name:find("trigger") and not name:find("frame") and not name:find("handle") and not name:find("hinge") and not name:find("knob") and not name:find("lock") and size.Y > 2 and width > 1 and depth < width * 0.65 and part.Transparency < 1 then
+                        local score = width * size.Y
+                        if score > best then panel, best = part, score end
+                    end
+                end
+            end
+            local visual = MapHighlights[object]
+            if visual and (not visual:IsA("Folder") or not visual.Parent or not panel or visual:GetAttribute("PanelAxis") ~= (panel.Size.X >= panel.Size.Z and "Z" or "X") or not visual:FindFirstChild("Face1") or visual.Face1.Adornee ~= panel) then
+                visual:Destroy(); MapHighlights[object] = nil; visual = nil
+            end
+            if panel then
+                if not visual then
+                    visual = Instance.new("Folder")
+                    visual.Name = "WessHDoorRectangle"
+                    visual:SetAttribute("WessHKind", "Door")
+                    local axisZ = panel.Size.X >= panel.Size.Z
+                    visual:SetAttribute("PanelAxis", axisZ and "Z" or "X")
+                    for i, face in ipairs(axisZ and {Enum.NormalId.Front, Enum.NormalId.Back} or {Enum.NormalId.Left, Enum.NormalId.Right}) do
+                        local surface = Instance.new("SurfaceGui")
+                        surface.Name = "Face" .. i
+                        surface.Adornee = panel
+                        surface.Face = face
+                        surface.AlwaysOnTop = true
+                        surface.LightInfluence = 0
+                        surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+                        surface.PixelsPerStud = 50
+                        surface.Parent = visual
+                        local rect = Instance.new("Frame")
+                        rect.Name = "Rectangle"
+                        rect.Position = UDim2.fromOffset(1, 1)
+                        rect.Size = UDim2.new(1, -2, 1, -2)
+                        rect.BorderSizePixel = 0
+                        rect.Parent = surface
+                        local stroke = Instance.new("UIStroke")
+                        stroke.Name = "Outline"
+                        stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+                        stroke.LineJoinMode = Enum.LineJoinMode.Miter
+                        stroke.Thickness = 1.5
+                        stroke.Parent = rect
+                    end
+                    visual.Parent = overlay
+                    MapHighlights[object] = visual
+                end
+                local trigger = object:FindFirstChild("DoorTrigger")
+                local sign = trigger and trigger:FindFirstChild("ActionSign")
+                local opened = sign and sign:IsA("ValueBase") and sign.Value == 11
+                for _, surface in ipairs(visual:GetChildren()) do
+                    local rect = surface.Rectangle
+                    rect.BackgroundColor3 = opened and ESPConfig.DoorOpenFill or colors.Door
+                    rect.BackgroundTransparency = ESPConfig.DoorFillTransparency
+                    rect.Outline.Color = opened and ESPConfig.DoorOpenOutline or outlines.Door
+                    rect.Outline.Transparency = ESPConfig.DoorOutlineTransparency
+                end
+            end
+        else
             local highlight = MapHighlights[object]
             if not highlight or not highlight.Parent or not highlight:IsA("Highlight") then
                 if highlight then highlight:Destroy() end
@@ -4371,9 +4433,9 @@ addPage(11, {
     {type="separator"},
     {type="label", title="DOOR ESP COLORS"},
     {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; refreshMapESP("Door",FeatureState.DoorESP) end},
-    {type="slider", title="Door Fill Transparency", defaultValue=100,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
+    {type="slider", title="Door Fill Transparency", defaultValue=100,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; refreshMapESP("Door",FeatureState.DoorESP) end},
-    {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
+    {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="separator"},
     {type="label", title="OPEN DOOR COLORS"},
     {type="colorpicker", title="Open Door Fill", defaultColor=ESPConfig.DoorOpenFill, getColor=function() return ESPConfig.DoorOpenFill end, callback=function(c) ESPConfig.DoorOpenFill=c; refreshMapESP("Door",FeatureState.DoorESP) end},
