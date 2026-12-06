@@ -154,8 +154,8 @@ local menu = create("Frame", {
     Active = true,
     ZIndex = 50,
 }, screenGui)
-create("UICorner", {CornerRadius = UDim.new(0, 7)}, menu)
-local menuStroke = create("UIStroke", {Color = Theme.border, Thickness = 1}, menu)
+create("UICorner", {CornerRadius = UDim.new(0, 10)}, menu)
+local menuStroke = create("UIStroke", {Color = Theme.border, Thickness = Theme.borderSize}, menu)
 
 local menuBorders = {}
 -- Linhas internas recebem RGB discreto, separado das bordas externas.
@@ -174,6 +174,8 @@ menuBorders.Right = makeBorder(menu, "RightBorder", UDim2.new(0, Theme.borderSiz
 create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Right)
 menuBorders.Bottom = makeBorder(menu, "BottomBorder", UDim2.new(1, 0, 0, Theme.borderSize), UDim2.new(0, 0, 1, 0))
 create("UICorner", {CornerRadius = UDim.new(0, 5)}, menuBorders.Bottom)
+
+for _, border in pairs(menuBorders) do border.Visible = false end
 
 -- RGB contínuo nas bordas externas da interface.
 local UiRgbEnabled = false
@@ -967,6 +969,7 @@ local function loadPage(pageNumber, fromBack)
     end
 
     State.CurrentPage = pageNumber
+    State.MenuItems = {}
     backBtn.Visible = pageNumber ~= 1
     clearScroll()
 
@@ -1068,6 +1071,16 @@ local function toggleMenu()
     end
 end
 
+State.Values["1:Tecla da UI"] = "W"
+do
+    local conn = UserInputService.InputBegan:Connect(function(input, processed)
+        if processed or UserInputService:GetFocusedTextBox() then return end
+        if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode.Name:upper() == tostring(State.Values["1:Tecla da UI"] or "W"):upper() then
+            toggleMenu()
+        end
+    end)
+    screenGui.Destroying:Connect(function() conn:Disconnect() end)
+end
 closeBtn.Activated:Connect(closeMenu)
 backBtn.Activated:Connect(function()
     while #State.PageHistory > 0 do
@@ -3792,6 +3805,7 @@ addPage(1, {
     {type="page", title="Profiles", targetPage=14},
     {type="separator"},
     {type="label", title="PERSONALIZAÇÃO DA UI"},
+    {type="textfield", title="Tecla da UI", defaultValue="W", description="Digite o nome da tecla (W, RightShift, F4 etc.).", callback=function(v) for _,k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:upper()==tostring(v):upper() and k~=Enum.KeyCode.Unknown then State.Values["1:Tecla da UI"]=k.Name; return end end; State.Values["1:Tecla da UI"]="W" end},
     {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
     {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=0, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
@@ -3920,6 +3934,17 @@ local function buildConfig()
     cfg.movement={Speed=CurrentSpeed,Jump=CurrentJump}
     cfg.crosshair={Size=CrosshairSize,Gap=CrosshairGap,Thickness=CrosshairThickness}
     cfg.ui={}
+    for n,page in pairs(State.Pages) do
+        for i,d in ipairs(page.items) do
+            local key=d.originalKey or (tostring(n)..":"..tostring(d.id or d.title or i))
+            if State.Values[key]==nil then
+                if d.type=="toggle" then State.Values[key]=d.isOn==true
+                elseif d.type=="slider" then State.Values[key]=tonumber(d.defaultValue) or d.minValue
+                elseif d.type=="textfield" then State.Values[key]=tostring(d.defaultValue or "")
+                elseif d.type=="colorpicker" then State.Values[key]=d.getColor and d.getColor() or d.defaultColor or Color3.new(1,1,1) end
+            end
+        end
+    end
     for key,value in pairs(State.Values) do
         if typeof(value)=="Color3" then
             cfg.ui[key]=colorToArray(value)
@@ -3963,20 +3988,38 @@ local function loadConfig(name)
     for k,v in pairs(cfg.features or {}) do if FeatureState[k]~=nil then FeatureState[k]=v end end
     if cfg.movement then CurrentSpeed=tonumber(cfg.movement.Speed) or CurrentSpeed; CurrentJump=tonumber(cfg.movement.Jump) or CurrentJump end
     if cfg.crosshair then CrosshairSize=tonumber(cfg.crosshair.Size) or CrosshairSize; CrosshairGap=tonumber(cfg.crosshair.Gap) or CrosshairGap; CrosshairThickness=tonumber(cfg.crosshair.Thickness) or CrosshairThickness end
-    for key,value in pairs(cfg.ui or {}) do
-        local controlValue=value
-        if type(value)=="table" and #value>=3 then
-            controlValue=arrayToColor(value, Color3.new(1,1,1))
-        end
-        State.Values[key]=controlValue
-        local control=State.MenuItems[key]
-        if control then
-            if control.type=="toggle" and control.setState then
-                control.setState(controlValue)
-            elseif (control.type=="slider" or control.type=="textfield" or control.type=="color") and control.setValue then
-                control.setValue(controlValue)
+    -- Apply callbacks from definitions, never from destroyed page widgets.
+    do
+        local defs, pending = {}, {}
+        for n,page in pairs(State.Pages) do
+            for i,d in ipairs(page.items) do
+                local key=d.originalKey or (tostring(n)..":"..tostring(d.id or d.title or i))
+                defs[key]=d
             end
         end
+        for key,value in pairs(cfg.ui or {}) do
+            local d=defs[key]
+            if d and (d.type=="toggle" or d.type=="slider" or d.type=="textfield" or d.type=="colorpicker") then
+                local v=value
+                if d.type=="colorpicker" then v=arrayToColor(value, d.defaultColor or Color3.new(1,1,1))
+                elseif d.type=="toggle" then v=value==true
+                elseif d.type=="slider" then v=math.clamp(tonumber(value) or d.defaultValue or d.minValue,d.minValue,d.maxValue)
+                else v=tostring(value) end
+                State.Values[key]=v
+                if d.callback and d.title~="Nome do perfil" then table.insert(pending,{key=key,d=d,v=v}) end
+            end
+        end
+        table.sort(pending,function(a,b)
+            local function rank(x) if x.d.type~="toggle" then return 1 elseif not x.v then return 2 else return 3 end end
+            if rank(a)==rank(b) then return a.key<b.key end
+            return rank(a)<rank(b)
+        end)
+        for _,entry in ipairs(pending) do
+            local success,err=pcall(entry.d.callback,entry.v)
+            if not success then warn("[WessH profile] "..entry.key..": "..tostring(err)) end
+        end
+        State.MenuItems={}
+        loadPage(State.CurrentPage,true)
     end
     TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
     for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","RunnerAbove","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
@@ -4319,7 +4362,8 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 
 
 -- Player ESP V3: projected polygon union boundary (experimental).
-;(function()
+do
+    local function initV3()
     local items = {}
     for _, role in ipairs({"Survivor", "Beast"}) do
         local key = "V3" .. role .. "Outline"
@@ -4581,10 +4625,14 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
         if playerEnabled or FeatureState.PCESP or FeatureState.TubeESP then ensureRenderer() elseif connection then stop() end
     end)
     screenGui.Destroying:Connect(function() monitor:Disconnect() end)
-end)()
+    end
+    initV3()
+end
 
--- Reorganize existing descriptors only, retaining callbacks and profile keys.
-;(function()
+-- Isolate menu migration and retain original pages for recovery.
+do
+    local originalPages = table.clone(State.Pages)
+    local ok, err = pcall(function()
     local old = {}
     for n,page in pairs(State.Pages) do
         old[n] = page.items
@@ -4631,9 +4679,28 @@ end)()
         {type="separator"},label("ADVANCED"),nav("Performance",23,"chart"),nav("Camera",24,"camera"),nav("Movement / TP",28,"settings"),nav("Lighting",25,"light"),nav("Audio",26,"audio"),nav("Visual",16,"eye"),nav("HUD / Crosshair",29,"monitor"),
         {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Display Calibration",2,"monitor"),nav("Profiles",14,"folder"),
     })
-end)()
-
-loadPage(1)
+        -- Validate every navigation destination before rendering.
+        for n, page in pairs(State.Pages) do
+            for _, item in ipairs(page.items) do
+                if item.type == "page" then
+                    assert(State.Pages[item.targetPage], "Invalid page target: " .. tostring(item.targetPage))
+                end
+            end
+        end
+    end)
+    if not ok then
+        State.Pages = originalPages
+        warn("[WessH menu migration] " .. tostring(err))
+    end
+    local loaded, loadErr = pcall(loadPage, 1)
+    if not loaded then
+        warn("[WessH menu render] " .. tostring(loadErr))
+        State.Pages = originalPages
+        State.CurrentPage = 1
+        State.PageHistory = {}
+        loadPage(1, true)
+    end
+end
 
 -- Ativa Blackfog de Advanced apos montar a interface.
 State.Values["15:Blackfog"] = true
