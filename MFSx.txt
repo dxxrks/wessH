@@ -3783,7 +3783,7 @@ addPage(15, {
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
-    {type="toggle", title="Blackfog", description="Aplica textura preta nas seis faces do ceu em tempo real; restaura ao desligar.", callback=AdvancedFeatures.setBlackFog},
+    {type="toggle", title="Blackfog", description="Aplica textura preta nas seis faces do ceu em tempo real; restaura ao desligar.", isOn=true, callback=AdvancedFeatures.setBlackFog},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
@@ -4560,6 +4560,15 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
 end)()
 
 loadPage(1)
+
+-- Ativa Blackfog de Advanced apos montar a interface.
+State.Values["15:Blackfog"] = true
+local blackFogOk, blackFogErr = pcall(AdvancedFeatures.setBlackFog, true)
+if not blackFogOk then
+    pcall(AdvancedFeatures.setBlackFog, false)
+    State.Values["15:Blackfog"] = false
+    warn("[WessH Blackfog] " .. tostring(blackFogErr))
+end
 
 -- Ativa os sons personalizados apos a interface estar montada.
 task.defer(function()
