@@ -1066,23 +1066,23 @@ local function closeMenu()
     }, screenGui)
     local duration = math.clamp(uiTweenDuration(0.24), 0.12, 0.85) * 3
     local rng = Random.new()
-    for row = 0, 6 do
-        for col = 0, 5 do
-            local w, h = size.X / 6, size.Y / 7
-            local x, y = pos.X + (col + 0.5) * w, pos.Y + (row + 0.5) * h
-            local edge = row == 0 or row == 6 or col == 0 or col == 5
-            local fragment = create("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w - 1, h - 1),
-                BackgroundColor3 = edge and menuStroke.Color or Theme.bg,
-                BackgroundTransparency = edge and 0.35 or Theme.bgAlpha,
-                BorderSizePixel = 0, Active = false, ZIndex = 61,
-            }, layer)
-            TweenService:Create(fragment, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-                Position = UDim2.fromOffset(x + (col - 2.5) * 13 + rng:NextNumber(-18, 18), y + (row - 3) * 10 + rng:NextNumber(-24, 24)),
-                Size = UDim2.fromOffset(2, 2), Rotation = rng:NextNumber(-65, 65), BackgroundTransparency = 1,
-            }):Play()
-        end
+    for i = 1, 120 do
+        local x = pos.X + rng:NextNumber(0, size.X)
+        local y = pos.Y + rng:NextNumber(0, size.Y)
+        local diameter = rng:NextNumber(1.5, 3.5)
+        local lifetime = duration * rng:NextNumber(0.65, 1)
+        local fragment = create("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(diameter, diameter),
+            BackgroundColor3 = menuStroke.Color:Lerp(Color3.new(1, 1, 1), rng:NextNumber(0.05, 0.45)),
+            BackgroundTransparency = rng:NextNumber(0.1, 0.4),
+            BorderSizePixel = 0, Active = false, ZIndex = 61,
+        }, layer)
+        create("UICorner", {CornerRadius = UDim.new(1, 0)}, fragment)
+        TweenService:Create(fragment, TweenInfo.new(lifetime, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+            Position = UDim2.fromOffset(x + rng:NextNumber(-24, 24), y - rng:NextNumber(18, 65)),
+            Size = UDim2.fromOffset(0, 0), BackgroundTransparency = 1,
+        }):Play()
     end
     task.delay(duration + 0.05, function()
         if layer.Parent then layer:Destroy() end
