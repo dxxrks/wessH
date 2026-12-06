@@ -581,6 +581,7 @@ end
 
 
 local activeColorPickerPopup = nil
+local pickerClipboard = nil
 
 local function makeColorPicker(key, data)
     local color = State.Values[key]
@@ -617,12 +618,12 @@ local function makeColorPicker(key, data)
 
         popup = create("Frame", {
             Name="StandaloneColorPicker", AnchorPoint=Vector2.new(0.5,0.5),
-            Position=UDim2.fromScale(0.5,0.5), Size=UDim2.fromOffset(286,218),
+            Position=UDim2.fromScale(0.5,0.5), Size=UDim2.fromOffset(286,278),
             BackgroundColor3=Theme.bg, BackgroundTransparency=0.04,
             BorderSizePixel=0, Active=true, ZIndex=200,
         }, screenGui)
         activeColorPickerPopup = closePopup
-        create("UICorner", {CornerRadius=UDim.new(0,6)}, popup)
+        create("UICorner", {CornerRadius=UDim.new(0,10)}, popup)
         registerInnerRgb(create("UIStroke", {Color=Theme.border, Thickness=Theme.borderSize, Transparency=0.12}, popup), "Color")
 
         local top = create("Frame", {
@@ -682,8 +683,21 @@ local function makeColorPicker(key, data)
         }, popup)
         create("UICorner", {CornerRadius=UDim.new(0,3)}, preview)
 
+        local function hex(c)
+            return string.format("#%02X%02X%02X",math.round(c.R*255),math.round(c.G*255),math.round(c.B*255))
+        end
+        local field = create("TextBox", {Position=UDim2.fromOffset(12,216),Size=UDim2.fromOffset(110,32),BackgroundColor3=Color3.fromRGB(32,32,38),Text=hex(color),TextColor3=Theme.text,Font=Theme.fontBold,TextSize=14,ClearTextOnFocus=false,BorderSizePixel=0,ZIndex=205},popup)
+        create("UICorner",{CornerRadius=UDim.new(0,6)},field)
+        local function action(title,x)
+            local b=create("TextButton",{Position=UDim2.fromOffset(x,216),Size=UDim2.fromOffset(70,32),BackgroundColor3=Color3.fromRGB(44,44,52),Text=title,TextColor3=Theme.text,Font=Theme.fontBold,TextSize=12,BorderSizePixel=0,ZIndex=205},popup)
+            create("UICorner",{CornerRadius=UDim.new(0,6)},b)
+            return b
+        end
+        local copy,paste=action("Copiar",128),action("Colar",202)
+        local status=create("TextLabel",{Position=UDim2.fromOffset(12,252),Size=UDim2.fromOffset(260,18),BackgroundTransparency=1,Text="HEX  •  #RRGGBB",TextColor3=Theme.text,TextSize=11,Font=Theme.fontBold,ZIndex=205},popup)
         local function apply()
             color = Color3.fromHSV(h,sat,val)
+            field.Text=hex(color)
             State.Values[key] = color
             swatch.BackgroundColor3 = color
             preview.BackgroundColor3 = color
@@ -692,6 +706,25 @@ local function makeColorPicker(key, data)
             hueMark.Position = UDim2.new(0.5,0,h,0)
             if data.callback then data.callback(color) end
         end
+        local function accept(raw)
+            local code=tostring(raw or ""):match("^%s*#?(%x%x%x%x%x%x)%s*$")
+            if not code then status.Text="HEX invalido: use #RRGGBB"; return end
+            local c=Color3.fromRGB(tonumber(code:sub(1,2),16),tonumber(code:sub(3,4),16),tonumber(code:sub(5,6),16))
+            h,sat,val=c:ToHSV(); apply(); status.Text="Cor aplicada"
+        end
+        field.FocusLost:Connect(function() accept(field.Text) end)
+        copy.Activated:Connect(function()
+            pickerClipboard=hex(color)
+            local ok=false
+            if type(setclipboard)=="function" then ok=pcall(setclipboard,pickerClipboard) end
+            status.Text=ok and "Copiado" or "Copiado no hub"
+        end)
+        paste.Activated:Connect(function()
+            local raw
+            if type(getclipboard)=="function" then local ok,v=pcall(getclipboard); if ok then raw=v end end
+            raw=raw or pickerClipboard
+            if raw then accept(raw) else status.Text="Cole o HEX no campo"; field:CaptureFocus() end
+        end)
         local draggingSV, draggingHue = false, false
         local function updateSV(input)
             sat = math.clamp((input.Position.X-sv.AbsolutePosition.X)/math.max(1,sv.AbsoluteSize.X),0,1)
@@ -1215,7 +1248,7 @@ local ESPConfig = {
     DoorOutline = Color3.fromRGB(255, 255, 255),
     DoorOpenFill = Color3.fromRGB(50, 255, 100),
     DoorOpenOutline = Color3.fromRGB(50, 255, 100),
-    DoorFillTransparency = 0.82,
+    DoorFillTransparency = 1,
     DoorOutlineTransparency = 0.12,
 }
 local BoxHighlights = {}
@@ -2554,7 +2587,7 @@ local TimerSettings = {
 local ProgressStyle = {
     computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
     door={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(80,220,120),Background=Color3.fromRGB(25,25,25)},
-    runner={Label="",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
+    runner={AboveText=Color3.new(1,1,1),AboveSize=15,AboveTransparency=0,Label="",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
 }
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
@@ -3289,7 +3322,7 @@ local function updateRunnerTimer()
         if gui then RunnerBillboards[beast]=gui end
     end
     local label=gui and gui:FindFirstChild("Label")
-    if label then label.Text=percentage; label.TextStrokeTransparency=1 end
+    if label then label.Text=percentage; label.TextStrokeTransparency=1; label.TextColor3=ProgressStyle.runner.AboveText; label.TextSize=ProgressStyle.runner.AboveSize; label.TextTransparency=ProgressStyle.runner.AboveTransparency end
     end
 end
 
@@ -3857,7 +3890,7 @@ local function buildConfig()
     local cfg={version=2,timers={},esp={},progress={},features={},movement={},crosshair={}}
     for k,v in pairs(TimerSettings) do if type(v)=="boolean" or type(v)=="number" then cfg.timers[k]=v end end
     for k,v in pairs(ESPConfig) do cfg.esp[k]=typeof(v)=="Color3" and colorToArray(v) or v end
-    for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={Text=colorToArray(style.Text),Fill=colorToArray(style.Fill),Background=colorToArray(style.Background)} end
+    for kind,style in pairs(ProgressStyle) do cfg.progress[kind]={}; for k,v in pairs(style) do cfg.progress[kind][k]=typeof(v)=="Color3" and colorToArray(v) or v end end
     for k,v in pairs(FeatureState) do if type(v)=="boolean" or type(v)=="number" then cfg.features[k]=v end end
     cfg.getup={WhenToHit=GetupTimerSettings.WhenToHit,SmoothMode=GetupTimerSettings.SmoothMode,UpdateRate=GetupTimerSettings.UpdateRate}
     cfg.movement={Speed=CurrentSpeed,Jump=CurrentJump}
@@ -3900,7 +3933,7 @@ local function loadConfig(name)
     for k,v in pairs(cfg.timers or {}) do if TimerSettings[k]~=nil then TimerSettings[k]=v end end
     for k,v in pairs(cfg.esp or {}) do if ESPConfig[k]~=nil then ESPConfig[k]=typeof(ESPConfig[k])=="Color3" and arrayToColor(v,ESPConfig[k]) or v end end
     for kind,style in pairs(cfg.progress or {}) do
-        if ProgressStyle[kind] then for k,v in pairs(style) do if ProgressStyle[kind][k] then ProgressStyle[kind][k]=arrayToColor(v,ProgressStyle[kind][k]) end end end
+        if ProgressStyle[kind] then for k,v in pairs(style) do if ProgressStyle[kind][k] then ProgressStyle[kind][k]=typeof(ProgressStyle[kind][k])=="Color3" and arrayToColor(v,ProgressStyle[kind][k]) or (type(v)==type(ProgressStyle[kind][k]) and v or ProgressStyle[kind][k]) end end end
     end
     for k,v in pairs(cfg.getup or {}) do if GetupTimerSettings[k]~=nil then GetupTimerSettings[k]=v end end
     for k,v in pairs(cfg.features or {}) do if FeatureState[k]~=nil then FeatureState[k]=v end end
@@ -4165,6 +4198,11 @@ addPage(17, {
     {type="textfield", title="Texto do Runner", description="Texto exibido antes da porcentagem.", defaultValue="", callback=function(v) ProgressStyle.runner.Label=v; if RunnerScreenText and RunnerScreenText.Parent then local value=0; for _,currentValue in pairs(LastRunnerValues) do value=currentValue; break end; RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(v),value*100) end end},
     {type="colorpicker", title="Runner Fill", defaultColor=ProgressStyle.runner.Fill, getColor=function() return ProgressStyle.runner.Fill end, callback=function(c) ProgressStyle.runner.Fill=c; if RunnerScreenFill and RunnerScreenFill.Parent then RunnerScreenFill.BackgroundColor3=c end end},
     {type="colorpicker", title="Runner Outline", defaultColor=ProgressStyle.runner.Outline, getColor=function() return ProgressStyle.runner.Outline end, callback=function(c) ProgressStyle.runner.Outline=c; if RunnerScreenOutline and RunnerScreenOutline.Parent then RunnerScreenOutline.Color=c end end},
+    {type="separator"},
+    {type="label", title="RUNNER ABOVE BEAST"},
+    {type="colorpicker", title="Above Text Color", defaultColor=ProgressStyle.runner.AboveText, getColor=function() return ProgressStyle.runner.AboveText end, callback=function(c) ProgressStyle.runner.AboveText=c end},
+    {type="slider", title="Above Text Size", defaultValue=15,minValue=10,maxValue=24,callback=function(v) ProgressStyle.runner.AboveSize=v end},
+    {type="slider", title="Above Text Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ProgressStyle.runner.AboveTransparency=v/100 end},
 })
 
 addPage(12, {
@@ -4222,7 +4260,7 @@ addPage(11, {
     {type="separator"},
     {type="label", title="DOOR ESP COLORS"},
     {type="colorpicker", title="Door Fill", defaultColor=ESPConfig.DoorFill, getColor=function() return ESPConfig.DoorFill end, callback=function(c) ESPConfig.DoorFill=c; refreshMapESP("Door",FeatureState.DoorESP) end},
-    {type="slider", title="Door Fill Transparency", defaultValue=82,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
+    {type="slider", title="Door Fill Transparency", defaultValue=100,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorFillTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.FillTransparency=v/100 end end end},
     {type="colorpicker", title="Door Outline", defaultColor=ESPConfig.DoorOutline, getColor=function() return ESPConfig.DoorOutline end, callback=function(c) ESPConfig.DoorOutline=c; refreshMapESP("Door",FeatureState.DoorESP) end},
     {type="slider", title="Door Outline Transparency", defaultValue=12,minValue=0,maxValue=100,callback=function(v) ESPConfig.DoorOutlineTransparency=v/100; for object,h in pairs(MapHighlights) do if h and h.Parent and h:IsA("Highlight") and h:GetAttribute("WessHKind")=="Door" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
@@ -4262,7 +4300,7 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
     for _, role in ipairs({"Survivor", "Beast"}) do
         local key = "V3" .. role .. "Outline"
         local alphaKey = key .. "Transparency"
-        ESPConfig[key] = ESPConfig[role .. "Outline"]
+        ESPConfig[key] = role == "Beast" and Color3.fromRGB(255,0,0) or ESPConfig[role .. "Outline"]
         ESPConfig[alphaKey] = 0
         table.insert(items, {type="label", title=string.upper(role)})
         table.insert(items, {type="colorpicker", title=role .. " Outline", defaultColor=ESPConfig[key], getColor=function() return ESPConfig[key] end, callback=function(c) ESPConfig[key]=c end})
