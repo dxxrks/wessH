@@ -1306,13 +1306,13 @@ local ESPConfig = {
     BoxSurvivorOutlineTransparency = 0,
     BoxBeastOutlineTransparency = 0,
     PCFill = Color3.fromRGB(0, 160, 255),
-    PCOutline = Color3.fromRGB(255, 255, 255),
+    PCOutline = Color3.fromRGB(0, 120, 255),
     PCFillTransparency = 0.55,
-    PCOutlineTransparency = 0,
+    PCOutlineTransparency = 0.65,
     TubeFill = Color3.fromRGB(0, 220, 255),
-    TubeOutline = Color3.fromRGB(255, 255, 255),
+    TubeOutline = Color3.fromRGB(0, 120, 255),
     TubeFillTransparency = 0.55,
-    TubeOutlineTransparency = 0,
+    TubeOutlineTransparency = 0.65,
     DoorFill = Color3.fromRGB(255, 190, 40),
     DoorOutline = Color3.fromRGB(255, 255, 255),
     DoorOpenFill = Color3.fromRGB(50, 255, 100),
@@ -2819,7 +2819,7 @@ local function makeProgressBillboard(object, kind)
     gui.Size = isDoor and UDim2.new(10, 0, 10, 0) or UDim2.new(25, 0, 25, 0)
     gui.StudsOffset = isDoor and Vector3.new(0, 0, 0)
         or (kind == "computer" and Vector3.new(0, 13, 0) or Vector3.new(0, 10, 0))
-    gui.Enabled = false
+    gui.Enabled = kind == "computer" and TimerSettings.PC == true
     gui.Parent = playerGui
 
     local bar = Instance.new("TextLabel")
@@ -3498,7 +3498,10 @@ task.spawn(function()
         if now-ProgressScanAt>=3 then ProgressScanAt=now; pcall(scanProgressObjects) end
         if now-ProgressUpdateAt>=0.10 then
             ProgressUpdateAt=now
-            if TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door then pcall(updateProgressTrackers) end
+            if TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door then
+                pcall(updateProgressTrackers)
+                if TimerSettings.PC then pcall(maintainProgressBillboards) end
+            end
             if TimerSettings.Health then pcall(updateHealthTimers) end
             if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
             if TimerSettings.Runner or TimerSettings.RunnerAbove then pcall(updateRunnerTimer) end
@@ -3976,11 +3979,149 @@ addPage(1, {
     {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=225, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
 })
 
+-- Shift Lock: isolated scope to avoid adding main-chunk locals.
+do
+    local pcConnection, pcOriginal
+    AdvancedFeatures.setShiftLockPC = function(enabled)
+        if pcConnection then pcConnection:Disconnect(); pcConnection = nil end
+        if enabled then
+            pcOriginal = player.DevEnableMouseLock
+            local function enableShiftlock()
+                pcall(function() player.DevEnableMouseLock = true end)
+            end
+            pcConnection = player:GetPropertyChangedSignal("DevEnableMouseLock"):Connect(enableShiftlock)
+            enableShiftlock()
+        elseif pcOriginal ~= nil then
+            pcall(function() player.DevEnableMouseLock = pcOriginal end)
+            pcOriginal = nil
+        end
+    end
+    local inputService = game:GetService("UserInputService")
+    local runService = game:GetService("RunService")
+    local gui, connections, locked, activeHumanoid, oldOffset, oldRotate
+    local lastPos = UDim2.new(0.8,0,0.5,0)
+    local function restore()
+        if activeHumanoid then
+            pcall(function()
+                activeHumanoid.CameraOffset = oldOffset
+                activeHumanoid.AutoRotate = oldRotate
+            end)
+        end
+        activeHumanoid = nil
+    end
+    local function apply(h)
+        if activeHumanoid ~= h then
+            restore()
+            activeHumanoid = h
+            oldOffset, oldRotate = h.CameraOffset, h.AutoRotate
+        end
+        h.CameraOffset = Vector3.new(1.7,0.5,0)
+        h.AutoRotate = false
+    end
+    local function stop()
+        locked = false
+        restore()
+        for _, c in ipairs(connections or {}) do c:Disconnect() end
+        connections = {}
+        if gui then gui:Destroy(); gui = nil end
+    end
+    AdvancedFeatures.setShiftLockMobile = function(enabled)
+        stop()
+        if not enabled then return end
+        local function connect(signal, fn)
+            table.insert(connections, signal:Connect(fn))
+        end
+        gui = Instance.new("ScreenGui")
+        gui.Name = "WessH_ShiftLockLiteSetup"
+        gui.ResetOnSpawn = false
+        gui.Parent = player:WaitForChild("PlayerGui")
+        local currentGui = gui
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.fromOffset(60,60)
+        button.Position = lastPos
+        button.BackgroundColor3 = Color3.fromRGB(200,200,200)
+        button.BackgroundTransparency = 0.5
+        button.Text = "MOVE ME"
+        button.Font = Enum.Font.GothamBold
+        button.TextSize = 12
+        button.TextColor3 = Color3.new(0,0,0)
+        button.AutoButtonColor = false
+        button.Parent = gui
+        local corner = Instance.new("UICorner",button)
+        corner.CornerRadius = UDim.new(0,10)
+        local setup, confirm, drag, start, origin, distance, generation = true,false,nil,nil,nil,0,0
+        connect(button.InputBegan,function(i)
+            if not setup or drag then return end
+            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+                drag,start,origin,distance = i,i.Position,button.Position,0
+            end
+        end)
+        connect(inputService.InputChanged,function(i)
+            if not setup or not drag then return end
+            if i ~= drag and not (drag.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then return end
+            local delta = i.Position-start
+            distance = math.max(distance,delta.Magnitude)
+            button.Position = UDim2.new(origin.X.Scale,origin.X.Offset+delta.X,origin.Y.Scale,origin.Y.Offset+delta.Y)
+        end)
+        connect(inputService.InputEnded,function(i)
+            if not setup or i ~= drag then return end
+            drag = nil
+            if distance >= 10 then return end
+            if not confirm then
+                confirm = true
+                generation = generation+1
+                local token = generation
+                button.Text = "✅❔"
+                button.BackgroundColor3 = Color3.fromRGB(0,255,100)
+                task.delay(5,function()
+                    if gui == currentGui and setup and confirm and token == generation then
+                        confirm = false
+                        button.Text = "MOVE ME"
+                        button.BackgroundColor3 = Color3.fromRGB(200,200,200)
+                    end
+                end)
+            else
+                setup = false
+                lastPos = button.Position
+                button.BackgroundColor3 = Color3.new(0,0,0)
+                button.BackgroundTransparency = 0.4
+                button.TextColor3 = Color3.new(1,1,1)
+                button.TextSize = 30
+                button.Text = "🔓"
+                button.AutoButtonColor = true
+                corner.CornerRadius = UDim.new(1,0)
+                task.defer(function()
+                    if gui ~= currentGui then return end
+                    connect(button.Activated,function()
+                        locked = not locked
+                        if not locked then restore() end
+                        button.Text = locked and "🔒" or "🔓"
+                    end)
+                end)
+            end
+        end)
+        connect(runService.RenderStepped,function()
+            if not locked then return end
+            local character = player.Character
+            local h = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and character:FindFirstChild("HumanoidRootPart")
+            local camera = workspace.CurrentCamera
+            if not h or not root or not camera or h.Health <= 0 then restore(); return end
+            apply(h)
+            local _, y = camera.CFrame:ToEulerAnglesYXZ()
+            root.CFrame = CFrame.new(root.Position)*CFrame.Angles(0,y,0)
+        end)
+        connect(player.CharacterRemoving,function() restore() end)
+    end
+end
+
 addPage(15, {
     {type="toggle", title="Antilag", description="Reduz efeitos, texturas, reflexos e sombras localmente; ao desligar, restaura o que foi salvo.", callback=AdvancedFeatures.setAntiLag},
     {type="textfield", title="FPS Cap Value", description="Valor numérico usado pelo Set FPS Cap (padrão: 260).", defaultValue="260", callback=function(v) FPSCapValue=tonumber(v) or FPSCapValue end},
     {type="toggle", title="Set FPS Cap", description="Aplica o limite informado acima usando setfpscap quando disponível.", callback=AdvancedFeatures.setFPSCap},
     {type="invoke", title="TP", description="Abre a lista de jogadores; clique em um nome para teleportar até ele.", callback=AdvancedFeatures.openTeleportPlayerPopup},
+    {type="toggle", title="Shift Lock PC", isOn=false, description="Habilita o Shift Lock nativo (Shift).", callback=AdvancedFeatures.setShiftLockPC},
+    {type="toggle", title="Shift Lock Mobile", isOn=false, description="Botao movel com confirmacao de posicao.", callback=AdvancedFeatures.setShiftLockMobile},
     {type="invoke", title="Thirdp", description="Muda a câmera para terceira pessoa.", callback=function() player.CameraMode=Enum.CameraMode.Classic end},
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
@@ -4513,11 +4654,11 @@ addPage(11, {
     {type="separator"},
     {type="label", title="COMPUTER ESP COLORS"},
     {type="colorpicker", title="PC Outline", defaultColor=ESPConfig.PCOutline, getColor=function() return ESPConfig.PCOutline end, callback=function(c) ESPConfig.PCOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineColor=c end end end},
-    {type="slider", title="PC Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineTransparency=v/100 end end end},
+    {type="slider", title="PC Outline Transparency", defaultValue=65,minValue=0,maxValue=100,callback=function(v) ESPConfig.PCOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="PC" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="CAPSULE / TUBE ESP COLORS"},
     {type="colorpicker", title="Capsule Outline", defaultColor=ESPConfig.TubeOutline, getColor=function() return ESPConfig.TubeOutline end, callback=function(c) ESPConfig.TubeOutline=c; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineColor=c end end end},
-    {type="slider", title="Capsule Outline Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineTransparency=v/100 end end end},
+    {type="slider", title="Capsule Outline Transparency", defaultValue=65,minValue=0,maxValue=100,callback=function(v) ESPConfig.TubeOutlineTransparency=v/100; for _,h in pairs(MapHighlights) do if h and h.Parent and h:GetAttribute("WessHKind")=="Tube" then h.OutlineTransparency=v/100 end end end},
     {type="separator"},
     {type="label", title="EXIT ESP COLORS"},
     {type="colorpicker", title="Exit Fill", defaultColor=ESPConfig.ExitFill, getColor=function() return ESPConfig.ExitFill end, callback=function(c) ESPConfig.ExitFill=c end},
@@ -4597,7 +4738,7 @@ do
         end
         return lo,hi
     end
-    local function line(a,b,color,alpha)
+    local function line(a,b,color,alpha,objectLine)
         local d=b-a
         if d.Magnitude<0.3 then return end
         used=used+1
@@ -4612,13 +4753,13 @@ do
         end
         local m=(a+b)*0.5
         f.Position=UDim2.fromOffset(m.X,m.Y)
-        f.Size=UDim2.fromOffset(d.Magnitude,1.5)
+        f.Size=UDim2.fromOffset(d.Magnitude+(objectLine and 0.8 or 0),1.5)
         f.Rotation=math.deg(math.atan2(d.Y,d.X))
         f.BackgroundColor3=color
         f.BackgroundTransparency=alpha
         f.Visible=true
     end
-    local function drawPolys(polys,color,alpha)
+    local function drawPolys(polys,color,alpha,objectLine)
     if alpha<1 then
         for i,poly in ipairs(polys) do
             for j,a in ipairs(poly) do
@@ -4641,7 +4782,7 @@ do
                         end
                     end
                 end
-                for _,r in ipairs(intervals) do line(a:Lerp(b,r[1]),a:Lerp(b,r[2]),color,alpha) end
+                for _,r in ipairs(intervals) do line(a:Lerp(b,r[1]),a:Lerp(b,r[2]),color,alpha,objectLine) end
             end
         end
     end
@@ -4704,7 +4845,18 @@ do
                         end
                     end
                     if #volumes==0 then volume(cf,size,kind=="Tube") end
-                    result[#result+1] = {object=object, volumes=volumes}
+                    local rings = {}
+                    if kind == "Tube" then
+                        for _,y in ipairs({-1,1}) do
+                            local ring={}
+                            for i=0,31 do
+                                local a=i*math.pi/16
+                                ring[#ring+1]=cf:PointToWorldSpace(Vector3.new(math.cos(a)*size.X/2,y*size.Y/2,math.sin(a)*size.Z/2))
+                            end
+                            rings[#rings+1]=ring
+                        end
+                    end
+                    result[#result+1] = {object=object, volumes=volumes, rings=rings}
                 end
             end
         end
@@ -4761,7 +4913,19 @@ do
                                         if #poly>=3 then polys[#polys+1]=poly end
                                     end
                                 end
-                                drawPolys(polys,color,alpha)
+                                if kind == "Tube" then
+                                    for _,ring in ipairs(entry.rings) do
+                                        for i,a in ipairs(ring) do
+                                            local p=camera:WorldToViewportPoint(a)
+                                            local q=camera:WorldToViewportPoint(ring[i%#ring+1])
+                                            if p.Z>0.05 and q.Z>0.05 then
+                                                line(Vector2.new(p.X,p.Y),Vector2.new(q.X,q.Y),color,alpha,true)
+                                            end
+                                        end
+                                    end
+                                else
+                                    drawPolys(polys,color,alpha,true)
+                                end
                             end
                         end
                     end
@@ -4843,7 +5007,7 @@ do
     addPage(9,take(9,function(d) return not progressSettings(d) end))
     addPage(6,take(6,function(d) return not progress(d) and d.title~="Passos + Som do Pulo" end))
     addPage(23,take(15,titles("Antilag","FPS Cap Value","Set FPS Cap")))
-    addPage(24,append(take(15,titles("Thirdp","FOV","Reset FOV")),old[3]))
+    addPage(24,append(take(15,titles("Thirdp","FOV","Reset FOV","Shift Lock PC","Shift Lock Mobile")),old[3]))
     addPage(25,append(take(15,titles("Nofog","Blackfog","Nolight")),take(2,titles("Black Remover","Black Fog Gamma","Global Shadows"))))
     addPage(26,append(take(6,titles("Passos + Som do Pulo")),take(2,titles("Sound Booster"))))
     addPage(27,take(1,function(d) return d.type~="page" end))
