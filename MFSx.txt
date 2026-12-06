@@ -383,7 +383,26 @@ local function makeToggle(key, data)
     end
 
     local item = itemBase("Toggle_" .. data.title, Theme.itemH, value)
-    makeLabel(item, data.title, UDim2.new(1, -42, 1, 0), UDim2.fromOffset(10, 0))
+    -- Native vector-like line icons, no external asset dependency.
+    local glyphs = {
+        eye={{2,10,10,4},{10,4,18,10},{18,10,10,16},{10,16,2,10},{8,10,10,8},{10,8,12,10},{12,10,10,12},{10,12,8,10}},
+        box={{3,5,10,2},{10,2,17,5},{17,5,17,15},{17,15,10,18},{10,18,3,15},{3,15,3,5},{3,5,10,9},{10,9,17,5},{10,9,10,18}},
+        timer={{7,2,13,2},{10,2,10,5},{5,5,15,5},{15,5,18,10},{18,10,15,16},{15,16,5,16},{5,16,2,10},{2,10,5,5},{10,7,10,11},{10,11,14,11}},
+        chart={{3,3,3,17},{3,17,18,17},{7,14,7,10},{11,14,11,6},{15,14,15,3}},
+        camera={{2,5,14,5},{14,5,14,15},{14,15,2,15},{2,15,2,5},{14,8,18,5},{18,5,18,15},{18,15,14,12}},
+        light={{10,2,10,5},{10,15,10,18},{2,10,5,10},{15,10,18,10},{5,5,7,7},{13,13,15,15},{5,15,7,13},{13,7,15,5}},
+        audio={{2,7,6,7},{6,7,11,3},{11,3,11,17},{11,17,6,13},{6,13,2,13},{2,13,2,7},{14,6,17,10},{17,10,14,14}},
+        folder={{2,5,8,5},{8,5,10,7},{10,7,18,7},{18,7,18,16},{18,16,2,16},{2,16,2,5}},
+        settings={{3,5,17,5},{3,10,17,10},{3,15,17,15},{7,3,7,7},{13,8,13,12},{8,13,8,17}},
+        monitor={{2,3,18,3},{18,3,18,14},{18,14,2,14},{2,14,2,3},{10,14,10,18},{6,18,14,18}},
+    }
+    local segments = glyphs[data.icon or "settings"] or glyphs.settings
+    local holder = create("Frame", {Size=UDim2.fromOffset(20,20), Position=UDim2.new(0,8,0.5,-10), BackgroundTransparency=1, ZIndex=54}, item)
+    for _, seg in ipairs(segments) do
+        local dx,dy=seg[3]-seg[1],seg[4]-seg[2]
+        create("Frame", {AnchorPoint=Vector2.new(0.5,0.5), Position=UDim2.fromOffset((seg[1]+seg[3])/2,(seg[2]+seg[4])/2), Size=UDim2.fromOffset(math.sqrt(dx*dx+dy*dy),1.3), Rotation=math.deg(math.atan2(dy,dx)), BackgroundColor3=Theme.text, BorderSizePixel=0, ZIndex=54}, holder)
+    end
+    makeLabel(item, data.title, UDim2.new(1, -65, 1, 0), UDim2.fromOffset(34, 0))
     showInfo(item, data.description)
 
     local clickArea = create("TextButton", {
@@ -951,7 +970,7 @@ local function loadPage(pageNumber, fromBack)
         -- Sem isso, labels/separadores com ordem explícita iam parar no fim da página.
         local existing = {}
         for _, child in ipairs(scroll:GetChildren()) do existing[child] = true end
-        local key = tostring(pageNumber) .. ":" .. tostring(data.id or data.title or index)
+        local key = data.originalKey or (tostring(pageNumber) .. ":" .. tostring(data.id or data.title or index))
         if data.type == "toggle" then
             makeToggle(key, data)
         elseif data.type == "slider" then
@@ -4558,6 +4577,57 @@ print("[WessH] Port FTFX carregado; Kill Aura omitido.")
     end)
     screenGui.Destroying:Connect(function() monitor:Disconnect() end)
 end)()
+
+-- Reorganize existing descriptors only, retaining callbacks and profile keys.
+do
+    local old = {}
+    for n,page in pairs(State.Pages) do
+        old[n] = page.items
+        for i,d in ipairs(page.items) do
+            d.originalKey = tostring(n)..":"..tostring(d.id or d.title or i)
+        end
+    end
+    local function nav(title,n,icon) return {type="page",title=title,targetPage=n,icon=icon} end
+    local function label(title) return {type="label",title=title} end
+    local function take(n, predicate)
+        local result={}
+        for _,d in ipairs(old[n]) do
+            if d.type~="label" and d.type~="separator" and predicate(d) then table.insert(result,d) end
+        end
+        return result
+    end
+    local function append(a,b) for _,d in ipairs(b) do table.insert(a,d) end return a end
+    local function titles(...)
+        local set={} for _,t in ipairs({...}) do set[t]=true end
+        return function(d) return set[d.title]==true end
+    end
+    local function all(d) return true end
+    local objects=titles("Computer ESP","Tube ESP","Door ESP","Exit ESP","Refresh Map ESP")
+    local objectColors=function(d) return d.title:find("Door",1,true) or d.title:find("PC ",1,true) or d.title:find("Capsule",1,true) or d.title:find("Exit",1,true) end
+    addPage(19,take(11,objectColors))
+    addPage(11,take(11,function(d) return not objectColors(d) end))
+    addPage(20,append(take(10,objects),{nav("Object Customization",19,"settings")}))
+    addPage(10,append(take(10,function(d) return not objects(d) and d.type~="page" end),{nav("ESP Customization",11,"settings"),nav("ESP V3 Customization",18,"settings")}))
+    local progress=titles("PC Progress","Personalizar PC Progress","Door Progress","Personalizar Door Progress","Exit Progress","Rescan Progress Objects")
+    local progressSettings=titles("PC Display Seconds","Exit Display Seconds","Door Display Seconds","Display Opener Name")
+    addPage(21,take(9,progressSettings))
+    addPage(22,append(take(6,progress),{nav("Progress Settings",21,"settings")}))
+    addPage(9,take(9,function(d) return not progressSettings(d) end))
+    addPage(6,take(6,function(d) return not progress(d) and d.title~="Passos + Som do Pulo" end))
+    addPage(23,take(15,titles("Antilag","FPS Cap Value","Set FPS Cap")))
+    addPage(24,append(take(15,titles("Thirdp","FOV","Reset FOV")),old[3]))
+    addPage(25,append(take(15,titles("Nofog","Blackfog","Nolight")),take(2,titles("Black Remover","Black Fog Gamma","Global Shadows"))))
+    addPage(26,append(take(6,titles("Passos + Som do Pulo")),take(2,titles("Sound Booster"))))
+    addPage(27,take(1,function(d) return d.type~="page" end))
+    addPage(2,take(2,titles("Gama ativada","Ajustar gama","Resetar gama")))
+    addPage(28,append(take(15,titles("TP")),old[4]))
+    addPage(29,append(take(2,titles("Status HUD")),old[5]))
+    addPage(1,{
+        label("GAME"),nav("ESP Players",10,"eye"),nav("ESP Objects",20,"box"),nav("Timers",6,"timer"),nav("Progress",22,"chart"),nav("Danger Settings",7,"settings"),nav("Rope Settings",8,"settings"),
+        {type="separator"},label("ADVANCED"),nav("Performance",23,"chart"),nav("Camera",24,"camera"),nav("Movement / TP",28,"settings"),nav("Lighting",25,"light"),nav("Audio",26,"audio"),nav("Visual",16,"eye"),nav("HUD / Crosshair",29,"monitor"),
+        {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Display Calibration",2,"monitor"),nav("Profiles",14,"folder"),
+    })
+end
 
 loadPage(1)
 
