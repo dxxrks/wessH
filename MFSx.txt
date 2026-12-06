@@ -2545,7 +2545,7 @@ end
 -- Todos os indicadores são locais; os valores são lidos dos objetos replicados da experiência.
 local TimerSettings = {
     PC = false, Exit = false, Door = false, Getup = false,
-    Runner = false, Health = false, Headstart = false, Walkspeed = false,
+    Runner = false, RunnerAbove = false, Health = false, Headstart = false, Walkspeed = false,
     PCSeconds = false, ExitSeconds = false, DoorSeconds = false,
     ShowOpener = true, HealthSeconds = true, HealthName = false,
     RunnerSeconds = false, SmoothGetup = true, GetupWindow = 0.30,
@@ -2554,7 +2554,7 @@ local TimerSettings = {
 local ProgressStyle = {
     computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
     door={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(80,220,120),Background=Color3.fromRGB(25,25,25)},
-    runner={Label="RUNNER",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
+    runner={Label="",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
 }
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
@@ -3257,17 +3257,40 @@ end
 local function updateRunnerTimer()
     local beast
     for _,plr in ipairs(Players:GetPlayers()) do local char=plr.Character; if char and char:FindFirstChild("BeastPowers") then beast=plr; break end end
-    if not TimerSettings.Runner or not beast then if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end; RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil; return end
+    for plr,gui in pairs(RunnerBillboards) do
+        if not TimerSettings.RunnerAbove or plr~=beast or not gui.Parent or gui.Adornee~=(plr.Character and plr.Character:FindFirstChild("Head")) then
+            removeBillboard(RunnerBillboards,plr)
+        end
+    end
+    if not (TimerSettings.Runner or TimerSettings.RunnerAbove) or not beast then if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end; RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil; return end
     local powers=beast.Character and beast.Character:FindFirstChild("BeastPowers")
     local valueObj=powers and powers:FindFirstChildOfClass("NumberValue")
-    if not valueObj then return end
+    if not valueObj then
+        removeBillboard(RunnerBillboards,beast)
+        if RunnerScreenGui then RunnerScreenGui.Enabled=false end
+        return
+    end
     local v=math.clamp(tonumber(valueObj.Value) or 0,0,1)
     LastRunnerValues[beast.UserId]=v
+    local percentage=string.format("%.1f%%",v*100)
+    if TimerSettings.Runner then
     ensureRunnerScreen()
-    RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(ProgressStyle.runner.Label),v*100)
+    RunnerScreenGui.Enabled=true
+    local prefix=tostring(ProgressStyle.runner.Label or "")
+    RunnerScreenText.Text=prefix=="" and percentage or (prefix.."  "..percentage)
     RunnerScreenFill.Size=UDim2.new(v,0,1,0)
     RunnerScreenFill.BackgroundColor3=ProgressStyle.runner.Fill
     if RunnerScreenOutline then RunnerScreenOutline.Color=ProgressStyle.runner.Outline end
+    end
+    if TimerSettings.RunnerAbove then
+    local gui=RunnerBillboards[beast]
+    if not gui then
+        gui=makePlayerTimerBillboard(beast,"XelahotRunnerTimer",2.5,24)
+        if gui then RunnerBillboards[beast]=gui end
+    end
+    local label=gui and gui:FindFirstChild("Label")
+    if label then label.Text=percentage; label.TextStrokeTransparency=1 end
+    end
 end
 
 local function stopHeadstart()
@@ -3308,6 +3331,7 @@ local function setTimerOption(option,value)
     elseif option=="Runner" and not value then
         if RunnerScreenGui then RunnerScreenGui:Destroy(); RunnerScreenGui=nil end
         RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil
+    elseif option=="RunnerAbove" and not value then
         for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     elseif option=="Walkspeed" and not value then
         for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
@@ -3324,7 +3348,7 @@ task.spawn(function()
             if TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door then pcall(updateProgressTrackers) end
             if TimerSettings.Health then pcall(updateHealthTimers) end
             if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
-            if TimerSettings.Runner then pcall(updateRunnerTimer) end
+            if TimerSettings.Runner or TimerSettings.RunnerAbove then pcall(updateRunnerTimer) end
             if TimerSettings.Walkspeed then pcall(updateWalkspeedDetector) end
         end
         local status=ReplicatedStorage:FindFirstChild("GameStatus")
@@ -3744,50 +3768,31 @@ end
 GammaCorrection.Enabled=false
 local GammaValue=1.37
 local GammaEnabled=false
-local GammaOriginalExposure=nil
 
 local function applyGammaCalibration(value)
-    GammaValue = math.clamp(tonumber(value) or 1.37, 0.5, 2.0)
+    GammaValue=math.clamp(tonumber(value) or 1.37,0.5,2.0)
     if not GammaEnabled then return end
-
-    -- Aproximacao de calibragem de tela: empurra meios-tons e sombras para cima
-    -- usando ExposureCompensation + Brightness. Nao altera Fog/Atmosphere.
-    -- Gamma 1.00 = neutro; valores acima de 1 clareiam progressivamente.
-    local adjustment = GammaValue - 1
-
-    GammaCorrection.Brightness = math.clamp(adjustment * 0.42, -0.22, 0.42)
-    GammaCorrection.Contrast = math.clamp(-adjustment * 0.10, -0.10, 0.10)
-    GammaCorrection.Saturation = 0
-    GammaCorrection.TintColor = Color3.new(1, 1, 1)
-
-    Lighting.ExposureCompensation = math.clamp(
-        (GammaOriginalExposure or 0) + adjustment * 2.8,
-        -5, 5
-    )
+    local adjustment=GammaValue-1
+    GammaCorrection.Brightness=math.clamp(adjustment*0.28,-0.14,0.28)
+    GammaCorrection.Contrast=math.clamp(-adjustment*0.18,-0.18,0.09)
+    GammaCorrection.Saturation=0
+    GammaCorrection.TintColor=Color3.new(1,1,1)
 end
 
 local function setGammaEnabled(enabled)
-    enabled = enabled == true
-    if enabled and not GammaEnabled then
-        GammaOriginalExposure=Lighting.ExposureCompensation
-    end
-    GammaEnabled = enabled
+    GammaEnabled = enabled == true
     if GammaEnabled then
         applyGammaCalibration(GammaValue)
         GammaCorrection.Enabled=true
     else
         GammaCorrection.Enabled=false
-        if GammaOriginalExposure ~= nil then
-            Lighting.ExposureCompensation=GammaOriginalExposure
-            GammaOriginalExposure=nil
-        end
     end
 end
 
 addPage(2, {
     {type="label", title="CALIBRACAO DE VIDEO"},
     {type="toggle", title="Gama ativada", description="Ative para aplicar o ajuste. Ao executar o hub, inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Clareia a imagem do jogo com Exposure e Brightness; nao altera fog ou atmosfera. 1.00 = neutro; 1.37 = clareamento forte.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
+    {type="slider", title="Ajustar gama", description="Ajuste de gama original. 1.00 = neutro; valor inicial 1.37.", defaultValue=1.37,minValue=0.5,maxValue=2.0,isFloating=true,callback=applyGammaCalibration},
     {type="invoke", title="Resetar gama", description="Volta o valor para 1.00; so altera a imagem se estiver ativada.", callback=function() GammaValue=1; if GammaEnabled then applyGammaCalibration(1) end end},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
@@ -3917,7 +3922,7 @@ local function loadConfig(name)
         end
     end
     TimerSettings.GetupWindow=GetupTimerSettings.WhenToHit; TimerSettings.SmoothGetup=GetupTimerSettings.SmoothMode
-    for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
+    for _,opt in ipairs({"PC","Exit","Door","Getup","Runner","RunnerAbove","Health","Walkspeed","Headstart"}) do setTimerOption(opt,TimerSettings[opt]==true) end
     if FeatureState.SpeedEnabled or FeatureState.JumpEnabled then setMovement() end
     if crosshairGui then crosshairGui.Visible=FeatureState.Crosshair==true; updateCrosshair() end
     refreshPlayerESP()
@@ -4079,7 +4084,8 @@ addPage(6, {
     {type="toggle", title="Health Timer", callback=function(v) setTimerOption("Health",v) end},
     {type="toggle", title="Walkspeed Detector", callback=function(v) setTimerOption("Walkspeed",v) end},
     {type="separator"}, {type="label", title="TIMER DA FERA / PARTIDA"}, {type="separator"},
-    {type="toggle", title="Runner Timer", description="Porcentagem e barra no centro inferior da tela.", callback=function(v) setTimerOption("Runner",v) end},
+    {type="toggle", title="Runner Timer", description="Barra inferior com porcentagem.", callback=function(v) setTimerOption("Runner",v) end},
+    {type="toggle", title="Runner Timer - Above Beast", description="Somente porcentagem acima da fera.", callback=function(v) setTimerOption("RunnerAbove",v) end},
     {type="toggle", title="Headstart Tracker", callback=function(v) setTimerOption("Headstart",v); if v and ReplicatedStorage:FindFirstChild("GameStatus") and ReplicatedStorage.GameStatus.Value=="15 SEC HEAD START" then HeadstartTriggered=true; startHeadstart() end end},
     {type="separator"}, {type="label", title="AJUSTES DOS TIMERS"}, {type="separator"},
     {type="page", title="Personalizações dos Timers", targetPage=9},
@@ -4156,7 +4162,7 @@ addPage(9, {
 
 addPage(17, {
     {type="label", title="RUNNER BAR"},
-    {type="textfield", title="Texto do Runner", description="Texto exibido antes da porcentagem.", defaultValue="RUNNER", callback=function(v) ProgressStyle.runner.Label=v; if RunnerScreenText and RunnerScreenText.Parent then local value=0; for _,currentValue in pairs(LastRunnerValues) do value=currentValue; break end; RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(v),value*100) end end},
+    {type="textfield", title="Texto do Runner", description="Texto exibido antes da porcentagem.", defaultValue="", callback=function(v) ProgressStyle.runner.Label=v; if RunnerScreenText and RunnerScreenText.Parent then local value=0; for _,currentValue in pairs(LastRunnerValues) do value=currentValue; break end; RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(v),value*100) end end},
     {type="colorpicker", title="Runner Fill", defaultColor=ProgressStyle.runner.Fill, getColor=function() return ProgressStyle.runner.Fill end, callback=function(c) ProgressStyle.runner.Fill=c; if RunnerScreenFill and RunnerScreenFill.Parent then RunnerScreenFill.BackgroundColor3=c end end},
     {type="colorpicker", title="Runner Outline", defaultColor=ProgressStyle.runner.Outline, getColor=function() return ProgressStyle.runner.Outline end, callback=function(c) ProgressStyle.runner.Outline=c; if RunnerScreenOutline and RunnerScreenOutline.Parent then RunnerScreenOutline.Color=c end end},
 })
