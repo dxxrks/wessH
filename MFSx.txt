@@ -2010,6 +2010,13 @@ local function refreshMapESP(kind, enabled)
                         line.Visible = false
                         line.Parent = record
                     end
+                    local fill = Instance.new("BoxHandleAdornment")
+                    fill.Name = "DoorVolumeFill"
+                    fill.AlwaysOnTop = true
+                    fill.ZIndex = 0
+                    fill.Transparency = 1
+                    fill.Visible = false
+                    fill.Parent = record
                     record.Parent = visual
                 end
                 used[record] = true
@@ -3580,11 +3587,11 @@ do
                 for _, record in ipairs(visual:GetChildren()) do
                     local ref = record:FindFirstChild("Leaf")
                     local group = ref and ref.Value
-                    local cf, lo, hi
+                    local cf, lo, hi, anchor
                     if group then
                         for _, board in ipairs(group:GetChildren()) do
                             if board:IsA("BasePart") and board.Name == "DoorBoard" then
-                                cf = cf or board.CFrame
+                                if not cf then cf = board.CFrame; anchor = board end
                                 for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
                                     local p = cf:PointToObjectSpace(board.CFrame:PointToWorldSpace(Vector3.new(x*board.Size.X/2,y*board.Size.Y/2,z*board.Size.Z/2)))
                                     lo = lo and Vector3.new(math.min(lo.X,p.X),math.min(lo.Y,p.Y),math.min(lo.Z,p.Z)) or p
@@ -3615,11 +3622,25 @@ do
                         end
                         table.remove(hull)
                     end
+                    local fill = record:FindFirstChild("DoorVolumeFill")
+                    if fill then
+                        fill.Visible = false
+                        if anchor and lo and hi and #hull >= 3 and ESPConfig.DoorFillTransparency < 1 then
+                            fill.Adornee = anchor
+                            fill.CFrame = CFrame.new((lo + hi) / 2)
+                            fill.Size = hi - lo
+                            fill.Color3 = opened and ESPConfig.DoorOpenFill or ESPConfig.DoorFill
+                            fill.Transparency = ESPConfig.DoorFillTransparency
+                            fill.Visible = true
+                        end
+                    end
                     for i = 1,8 do
                         local line = record:FindFirstChild("Edge"..i)
                         if line then
                             if #hull >= 3 and i <= #hull then
-                                setLine(line,hull[i],hull[i % #hull + 1],opened and ESPConfig.DoorOpenOutline or ESPConfig.DoorOutline,2)
+                                setLine(line,hull[i],hull[i % #hull + 1],opened and ESPConfig.DoorOpenOutline or ESPConfig.DoorOutline,1.5)
+                                -- Slight overlap closes gaps at the polygon corners.
+                                line.Size = UDim2.fromOffset(line.Size.X.Offset + 0.8, 1.5)
                                 line.BackgroundTransparency = ESPConfig.DoorOutlineTransparency
                             else line.Visible = false end
                         end
