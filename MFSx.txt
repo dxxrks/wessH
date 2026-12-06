@@ -1064,7 +1064,7 @@ local function closeMenu()
         Name = "WessHCloseFragments", Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1, Active = false, ZIndex = 60,
     }, screenGui)
-    local duration = math.clamp(uiTweenDuration(0.24), 0.12, 0.85)
+    local duration = math.clamp(uiTweenDuration(0.24), 0.12, 0.85) * 3
     local rng = Random.new()
     for row = 0, 6 do
         for col = 0, 5 do
