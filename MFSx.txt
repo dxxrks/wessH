@@ -6,7 +6,7 @@
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 -- Multiplicador global da duracao das animacoes da interface: 1 = normal.
-local UiAnimationScale = 1
+local UiAnimationScale = 2.25
 local function uiTweenDuration(baseDuration)
     return math.max(0.025, baseDuration * UiAnimationScale)
 end
@@ -41,7 +41,7 @@ end
 
 local Theme = {
     bg = Color3.fromRGB(0, 0, 0),
-    bgAlpha = 0,
+    bgAlpha = 0.25,
     border = Color3.fromRGB(60, 0, 255),
     borderSize = 2,
     itemBorder = Color3.fromRGB(255, 255, 255),
@@ -1031,6 +1031,8 @@ local function openMenu()
     if menuTween then
         menuTween:Cancel()
     end
+    local debris = screenGui:FindFirstChild("WessHCloseFragments")
+    if debris then debris:Destroy() end
     menu.Visible = true
     menu.BackgroundTransparency = 1
     menuTween = TweenService:Create(menu, TweenInfo.new(uiTweenDuration(0.2)), {
@@ -1052,14 +1054,38 @@ local function closeMenu()
     if menuTween then
         menuTween:Cancel()
     end
-    menuTween = TweenService:Create(menu, TweenInfo.new(uiTweenDuration(0.2)), {
-        BackgroundTransparency = 1,
-    })
-    menuTween:Play()
-    menuTween.Completed:Once(function()
-        if not isOpen then
-            menu.Visible = false
+    -- Fragmentos leves, independentes do menu e sem capturar input.
+    local old = screenGui:FindFirstChild("WessHCloseFragments")
+    if old then old:Destroy() end
+    local pos, size = menu.AbsolutePosition, menu.AbsoluteSize
+    menu.Visible = false
+    if size.X <= 0 or size.Y <= 0 then return end
+    local layer = create("Frame", {
+        Name = "WessHCloseFragments", Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1, Active = false, ZIndex = 60,
+    }, screenGui)
+    local duration = math.clamp(uiTweenDuration(0.24), 0.12, 0.85)
+    local rng = Random.new()
+    for row = 0, 6 do
+        for col = 0, 5 do
+            local w, h = size.X / 6, size.Y / 7
+            local x, y = pos.X + (col + 0.5) * w, pos.Y + (row + 0.5) * h
+            local edge = row == 0 or row == 6 or col == 0 or col == 5
+            local fragment = create("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w - 1, h - 1),
+                BackgroundColor3 = edge and menuStroke.Color or Theme.bg,
+                BackgroundTransparency = edge and 0.35 or Theme.bgAlpha,
+                BorderSizePixel = 0, Active = false, ZIndex = 61,
+            }, layer)
+            TweenService:Create(fragment, TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+                Position = UDim2.fromOffset(x + (col - 2.5) * 13 + rng:NextNumber(-18, 18), y + (row - 3) * 10 + rng:NextNumber(-24, 24)),
+                Size = UDim2.fromOffset(2, 2), Rotation = rng:NextNumber(-65, 65), BackgroundTransparency = 1,
+            }):Play()
         end
+    end
+    task.delay(duration + 0.05, function()
+        if layer.Parent then layer:Destroy() end
     end)
 end
 
@@ -3814,8 +3840,8 @@ addPage(1, {
     {type="textfield", title="Tecla da UI", defaultValue="W", description="Digite o nome da tecla (W, RightShift, F4 etc.).", callback=function(v) for _,k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:upper()==tostring(v):upper() and k~=Enum.KeyCode.Unknown then State.Values["1:Tecla da UI"]=k.Name; return end end; State.Values["1:Tecla da UI"]="W" end},
     {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if not UiRgbEnabled then menuStroke.Color=color; for _, border in pairs(menuBorders) do border.BackgroundColor3=color end end end},
-    {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=0, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
-    {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=100, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
+    {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência do fundo do menu (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; menu.BackgroundTransparency=Theme.bgAlpha end},
+    {type="slider", title="Velocidade das animações da UI", description="Ajuste o slow motion das animações: 25% = mais rápidas, 100% = normal, 300% = mais lentas.", defaultValue=225, minValue=25, maxValue=300, callback=function(v) UiAnimationScale=v/100 end},
 })
 
 addPage(15, {
