@@ -4931,7 +4931,7 @@ do
                     elseif kind == "Tube" then
                         -- Cápsula: um único contorno externo do bounding box do modelo.
                         -- Só 8 vértices são projetados por frame; sem anéis ou peças duplicadas.
-                        volume(cf,size,false)
+                        volume(cf,size * 0.90,false)
                     end
                     if #volumes==0 then volume(cf,size,false) end
                     result[#result+1] = {object=object, volumes=volumes}
