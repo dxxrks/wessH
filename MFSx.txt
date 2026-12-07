@@ -2707,8 +2707,18 @@ local TimerSettings = {
 local ProgressStyle = {
     computer={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(70,190,255),Background=Color3.fromRGB(25,25,25)},
     door={Text=Color3.fromRGB(255,255,255),Fill=Color3.fromRGB(80,220,120),Background=Color3.fromRGB(25,25,25)},
-    runner={AboveText=Color3.new(1,1,1),AboveSize=15,AboveTransparency=0,Label="",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
+    exit={Text=Color3.fromRGB(85,255,127),Fill=Color3.fromRGB(85,255,127),Background=Color3.fromRGB(32,32,32)},
+    getup={AboveSize=15,ScreenSize=14,AboveNormal=Color3.fromRGB(255,0,0),AboveHit=Color3.fromRGB(34,255,0),ScreenNormal=Color3.fromRGB(255,0,0),ScreenHit=Color3.fromRGB(34,255,0)},
+    health={Size=15,Normal=Color3.fromRGB(0,195,255),Low=Color3.fromRGB(220,55,55)},
+    walkspeed={Size=15,Normal=Color3.new(1,1,1),Fast=Color3.fromRGB(255,75,75)},
+    headstart={Size=0,Text=Color3.new(1,1,1)},
+    runner={Width=234,Height=9,TextSize=13,Text=Color3.new(1,1,1),Background=Color3.fromRGB(25,25,25),BackgroundTransparency=100,AboveText=Color3.new(1,1,1),AboveSize=15,AboveTransparency=0,Label="",Fill=Color3.fromRGB(70,190,255),Outline=Color3.fromRGB(255,255,255)},
 }
+for _,kind in ipairs({"computer","door","exit"}) do
+    local style=ProgressStyle[kind]
+    style.Width=100; style.Height=100; style.TextSize=0; style.BackgroundTransparency=40
+    style.OpenerSize=0; style.OpenerColor=Color3.fromRGB(255,255,0)
+end
 local ProgressObjects = {computers={}, doors={}, exits={}}
 local ProgressBillboards = {}
 local ProgressAttachments = {}
@@ -2990,7 +3000,14 @@ local function updateProgressBillboard(object, kind, data)
     local fill = bar and bar:FindFirstChild("Fill")
     local opener = gui:FindFirstChild("Opener")
     local style = ProgressStyle[kind]
-    if pct and style then pct.TextColor3 = style.Text end
+    if pct and style then
+        pct.TextColor3=style.Text; pct.TextScaled=style.TextSize==0
+        if style.TextSize>0 then pct.TextSize=style.TextSize end
+    end
+    if bar and style then
+        bar.Size=UDim2.new((kind=="door" and 0.7 or 0.5)*style.Width/100,0,(kind=="door" and 0.08 or 0.04)*style.Height/100,0)
+        bar.BackgroundTransparency=style.BackgroundTransparency/100
+    end
     if bar and style then bar.BackgroundColor3 = style.Background end
     if fill and style then fill.BackgroundColor3 = style.Fill end
     if pct then
@@ -3002,7 +3019,8 @@ local function updateProgressBillboard(object, kind, data)
         local showName = TimerSettings.ShowOpener and kind ~= "computer" and (data.playerName or "") ~= ""
         opener.Visible = showName
         opener.Text = showName and data.playerName or ""
-        opener.TextColor3 = Color3.fromRGB(255, 255, 0)
+        opener.TextColor3=style.OpenerColor; opener.TextScaled=style.OpenerSize==0
+        if style.OpenerSize>0 then opener.TextSize=style.OpenerSize end
     end
 end
 local function isDoorLocked(door)
@@ -3260,7 +3278,7 @@ local function updateHealthTimers()
                     local pct=maxHp>0 and math.clamp(hp/maxHp*100,0,100) or 0
                     local seconds=(captured and captured.Value and action) and ((1-math.clamp(action.Value,0,1))*50) or (hp*0.5)
                     local color=pct<=50 and Color3.fromRGB(220,55,55) or Color3.fromRGB(0,195,255)
-                    if label then label.TextColor3=color; label.Text=(TimerSettings.HealthName and (plr.DisplayName.."\n") or "")..(TimerSettings.HealthSeconds and string.format("%.2fs",seconds) or string.format("%.1f%%",pct)); end
+                    if label then label.TextSize=ProgressStyle.health.Size; gui.Size=UDim2.fromOffset(130,math.max(TimerSettings.HealthName and 42 or 24,label.TextSize*(TimerSettings.HealthName and 2 or 1)+6)); label.TextColor3=pct<=50 and ProgressStyle.health.Low or ProgressStyle.health.Normal; label.Text=(TimerSettings.HealthName and (plr.DisplayName.."\n") or "")..(TimerSettings.HealthSeconds and string.format("%.2fs",seconds) or string.format("%.1f%%",pct)); end
                 end
             else removeBillboard(HealthBillboards,plr) end
         else removeBillboard(HealthBillboards,plr) end
@@ -3289,6 +3307,8 @@ local function setGetupScreenRow(plr, secondsLeft, color)
         GetupScreenRows[plr]=row
     end
     row.Text=string.format("%s — %.3fs",plr.DisplayName or plr.Name,secondsLeft)
+    row.TextSize=ProgressStyle.getup.ScreenSize
+    row.Size=UDim2.fromOffset(math.max(270,row.TextSize*20),math.max(24,row.TextSize+8))
     row.TextColor3=color
 end
 local function removeGetupScreenRow(plr)
@@ -3309,7 +3329,7 @@ local function updateGetupScreenRows()
     for i,item in ipairs(ordered) do
         item.row.AnchorPoint=Vector2.new(1,1)
         item.row.TextXAlignment=Enum.TextXAlignment.Right
-        item.row.Position=UDim2.new(1,-18,1,-(18+((i-1)*27)))
+        item.row.Position=UDim2.new(1,-18,1,-(18+((i-1)*math.max(27,ProgressStyle.getup.ScreenSize+11))))
     end
 end
 local function updateGetupTimers()
@@ -3344,8 +3364,13 @@ local function updateGetupTimers()
                         GetupConnections[plr]=nil
                     else
                         local timerColor=secondsLeft<=GetupTimerSettings.WhenToHit and GetupTimerSettings.HitColor or GetupTimerSettings.NotHitColor
-                        if label then label.Text=string.format("%.3fs",secondsLeft); label.TextColor3=timerColor end
-                        setGetupScreenRow(plr,secondsLeft,timerColor)
+                        if label then
+                            label.Text=string.format("%.3fs",secondsLeft)
+                            label.TextSize=ProgressStyle.getup.AboveSize
+                            gui.Size=UDim2.fromOffset(130,math.max(24,label.TextSize+6))
+                            label.TextColor3=secondsLeft<=GetupTimerSettings.WhenToHit and ProgressStyle.getup.AboveHit or ProgressStyle.getup.AboveNormal
+                        end
+                        setGetupScreenRow(plr,secondsLeft,secondsLeft<=GetupTimerSettings.WhenToHit and ProgressStyle.getup.ScreenHit or ProgressStyle.getup.ScreenNormal)
                     end
                 end
             else
@@ -3384,7 +3409,7 @@ local function updateWalkspeedDetector()
                     local velocity = root.AssemblyLinearVelocity
                     local speed = Vector3.new(velocity.X, 0, velocity.Z).Magnitude
                     record.label.Text = string.format("SPEED %.1f", speed)
-                    record.label.TextColor3 = speed > 22 and Color3.fromRGB(255, 75, 75) or Color3.fromRGB(255,255,255)
+                    record.label.TextSize=ProgressStyle.walkspeed.Size; record.gui.Size=UDim2.fromOffset(160,math.max(24,record.label.TextSize+6)); record.label.TextColor3 = speed > 22 and ProgressStyle.walkspeed.Fast or ProgressStyle.walkspeed.Normal
                 end
             else
                 removeWalkspeedBillboard(plr)
@@ -3429,6 +3454,13 @@ local function updateRunnerTimer()
     if TimerSettings.Runner then
     ensureRunnerScreen()
     RunnerScreenGui.Enabled=true
+    local style=ProgressStyle.runner
+    RunnerScreenFrame.Size=UDim2.fromOffset(style.Width+16,math.max(42,style.TextSize+style.Height+20))
+    RunnerScreenText.TextSize=style.TextSize; RunnerScreenText.TextColor3=style.Text
+    RunnerScreenText.Size=UDim2.new(1,-16,0,math.max(19,style.TextSize+4))
+    RunnerScreenTrack.Position=UDim2.fromOffset(8,math.max(25,style.TextSize+10))
+    RunnerScreenTrack.Size=UDim2.new(1,-16,0,style.Height)
+    RunnerScreenTrack.BackgroundColor3=style.Background; RunnerScreenTrack.BackgroundTransparency=style.BackgroundTransparency/100
     local prefix=tostring(ProgressStyle.runner.Label or "")
     RunnerScreenText.Text=prefix=="" and percentage or (prefix.."  "..percentage)
     RunnerScreenFill.Size=UDim2.new(v,0,1,0)
@@ -3442,7 +3474,7 @@ local function updateRunnerTimer()
         if gui then RunnerBillboards[beast]=gui end
     end
     local label=gui and gui:FindFirstChild("Label")
-    if label then label.Text=percentage; label.TextStrokeTransparency=1; label.TextColor3=ProgressStyle.runner.AboveText; label.TextSize=ProgressStyle.runner.AboveSize; label.TextTransparency=ProgressStyle.runner.AboveTransparency end
+    if label then gui.Size=UDim2.fromOffset(130,math.max(24,ProgressStyle.runner.AboveSize+6)); label.Text=percentage; label.TextStrokeTransparency=1; label.TextColor3=ProgressStyle.runner.AboveText; label.TextSize=ProgressStyle.runner.AboveSize; label.TextTransparency=ProgressStyle.runner.AboveTransparency end
     end
 end
 
@@ -3461,6 +3493,8 @@ local function startHeadstart()
         if not TimerSettings.Headstart or not label.Parent then stopHeadstart(); return end
         remaining-=dt
         if remaining<=0 then label.Text="0.000"; stopHeadstart(); return end
+        label.TextColor3=ProgressStyle.headstart.Text; label.TextScaled=ProgressStyle.headstart.Size==0
+        if ProgressStyle.headstart.Size>0 then label.TextSize=ProgressStyle.headstart.Size end
         label.Text=string.format("HEADSTART %.3f",remaining)
     end)
 end
@@ -4490,6 +4524,7 @@ addPage(6, {
     {type="page", title="Personalizar PC Progress", targetPage=12},
     {type="toggle", title="Door Progress", description="Progresso das portas.", callback=function(v) setTimerOption("Door",v); if v then scanProgressObjects() end end},
     {type="page", title="Personalizar Door Progress", targetPage=13},
+    {type="page", title="Personalizar Exit Progress", targetPage=30},
     {type="toggle", title="Exit Progress", description="Progresso das saídas.", callback=function(v) setTimerOption("Exit",v); if v then scanProgressObjects() end end},
     {type="separator"}, {type="label", title="TIMERS DE JOGADORES"}, {type="separator"},
     {type="toggle", title="Getup Timer", description="Segundos acima do jogador e nome + tempo no canto inferior esquerdo.", callback=function(v) setTimerOption("Getup",v) end},
@@ -4566,6 +4601,24 @@ addPage(8, {
 })
 
 addPage(9, {
+    {type="label", title="GETUP"},
+    {type="slider", title="Getup Above Text Size", defaultValue=15,minValue=8,maxValue=40,callback=function(v) ProgressStyle.getup.AboveSize=v end},
+    {type="slider", title="Getup Screen Text Size", defaultValue=14,minValue=8,maxValue=40,callback=function(v) ProgressStyle.getup.ScreenSize=v end},
+    {type="colorpicker", title="Getup Above Normal Color", defaultColor=ProgressStyle.getup.AboveNormal, getColor=function() return ProgressStyle.getup.AboveNormal end, callback=function(c) ProgressStyle.getup.AboveNormal=c end},
+    {type="colorpicker", title="Getup Above Hit Color", defaultColor=ProgressStyle.getup.AboveHit, getColor=function() return ProgressStyle.getup.AboveHit end, callback=function(c) ProgressStyle.getup.AboveHit=c end},
+    {type="colorpicker", title="Getup Screen Normal Color", defaultColor=ProgressStyle.getup.ScreenNormal, getColor=function() return ProgressStyle.getup.ScreenNormal end, callback=function(c) ProgressStyle.getup.ScreenNormal=c end},
+    {type="colorpicker", title="Getup Screen Hit Color", defaultColor=ProgressStyle.getup.ScreenHit, getColor=function() return ProgressStyle.getup.ScreenHit end, callback=function(c) ProgressStyle.getup.ScreenHit=c end},
+    {type="label", title="HEALTH"},
+    {type="slider", title="Health Text Size", defaultValue=15,minValue=8,maxValue=40,callback=function(v) ProgressStyle.health.Size=v end},
+    {type="colorpicker", title="Health Normal Color", defaultColor=ProgressStyle.health.Normal, getColor=function() return ProgressStyle.health.Normal end, callback=function(c) ProgressStyle.health.Normal=c end},
+    {type="colorpicker", title="Health Low Color", defaultColor=ProgressStyle.health.Low, getColor=function() return ProgressStyle.health.Low end, callback=function(c) ProgressStyle.health.Low=c end},
+    {type="label", title="WALKSPEED"},
+    {type="slider", title="Walkspeed Text Size", defaultValue=15,minValue=8,maxValue=40,callback=function(v) ProgressStyle.walkspeed.Size=v end},
+    {type="colorpicker", title="Walkspeed Normal Color", defaultColor=ProgressStyle.walkspeed.Normal, getColor=function() return ProgressStyle.walkspeed.Normal end, callback=function(c) ProgressStyle.walkspeed.Normal=c end},
+    {type="colorpicker", title="Walkspeed Fast Color", defaultColor=ProgressStyle.walkspeed.Fast, getColor=function() return ProgressStyle.walkspeed.Fast end, callback=function(c) ProgressStyle.walkspeed.Fast=c end},
+    {type="label", title="HEADSTART"},
+    {type="slider", title="Headstart Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.headstart.Size=v end},
+    {type="colorpicker", title="Headstart Text Color", defaultColor=ProgressStyle.headstart.Text, getColor=function() return ProgressStyle.headstart.Text end, callback=function(c) ProgressStyle.headstart.Text=c end},
     {type="toggle", title="PC Display Seconds", description="Inclui estimativa de segundos na barra do computador.", callback=function(v) TimerSettings.PCSeconds=v end},
     {type="toggle", title="Exit Display Seconds", description="Inclui estimativa de segundos na barra da saída.", callback=function(v) TimerSettings.ExitSeconds=v end},
     {type="toggle", title="Door Display Seconds", description="Inclui estimativa de segundos na barra da porta.", callback=function(v) TimerSettings.DoorSeconds=v end},
@@ -4579,6 +4632,12 @@ addPage(9, {
 
 addPage(17, {
     {type="label", title="RUNNER BAR"},
+    {type="slider", title="Runner Bar Width", defaultValue=234,minValue=40,maxValue=500,callback=function(v) ProgressStyle.runner.Width=v end},
+    {type="slider", title="Runner Bar Height", defaultValue=9,minValue=2,maxValue=40,callback=function(v) ProgressStyle.runner.Height=v end},
+    {type="slider", title="Runner Text Size", defaultValue=13,minValue=8,maxValue=40,callback=function(v) ProgressStyle.runner.TextSize=v end},
+    {type="slider", title="Runner Background Transparency", defaultValue=100,minValue=0,maxValue=100,callback=function(v) ProgressStyle.runner.BackgroundTransparency=v end},
+    {type="colorpicker", title="Runner Text Color", defaultColor=ProgressStyle.runner.Text, getColor=function() return ProgressStyle.runner.Text end, callback=function(c) ProgressStyle.runner.Text=c end},
+    {type="colorpicker", title="Runner Background Color", defaultColor=ProgressStyle.runner.Background, getColor=function() return ProgressStyle.runner.Background end, callback=function(c) ProgressStyle.runner.Background=c end},
     {type="textfield", title="Texto do Runner", description="Texto exibido antes da porcentagem.", defaultValue="", callback=function(v) ProgressStyle.runner.Label=v; if RunnerScreenText and RunnerScreenText.Parent then local value=0; for _,currentValue in pairs(LastRunnerValues) do value=currentValue; break end; RunnerScreenText.Text=string.format("%s  %.1f%%",tostring(v),value*100) end end},
     {type="colorpicker", title="Runner Fill", defaultColor=ProgressStyle.runner.Fill, getColor=function() return ProgressStyle.runner.Fill end, callback=function(c) ProgressStyle.runner.Fill=c; if RunnerScreenFill and RunnerScreenFill.Parent then RunnerScreenFill.BackgroundColor3=c end end},
     {type="colorpicker", title="Runner Outline", defaultColor=ProgressStyle.runner.Outline, getColor=function() return ProgressStyle.runner.Outline end, callback=function(c) ProgressStyle.runner.Outline=c; if RunnerScreenOutline and RunnerScreenOutline.Parent then RunnerScreenOutline.Color=c end end},
@@ -4589,13 +4648,37 @@ addPage(17, {
     {type="slider", title="Above Text Transparency", defaultValue=0,minValue=0,maxValue=100,callback=function(v) ProgressStyle.runner.AboveTransparency=v/100 end},
 })
 
+addPage(30, {
+    {type="slider", title="Bar Width (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.exit.Width=v end},
+    {type="slider", title="Bar Height (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.exit.Height=v end},
+    {type="slider", title="Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.exit.TextSize=v end},
+    {type="slider", title="Background Transparency", defaultValue=40,minValue=0,maxValue=100,callback=function(v) ProgressStyle.exit.BackgroundTransparency=v end},
+    {type="slider", title="Opener Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.exit.OpenerSize=v end},
+    {type="colorpicker", title="Opener Text Color", defaultColor=ProgressStyle.exit.OpenerColor, getColor=function() return ProgressStyle.exit.OpenerColor end, callback=function(c) ProgressStyle.exit.OpenerColor=c end},
+    {type="colorpicker", title="Text Color", defaultColor=ProgressStyle.exit.Text, getColor=function() return ProgressStyle.exit.Text end, callback=function(c) ProgressStyle.exit.Text=c end},
+    {type="colorpicker", title="Progress Fill", defaultColor=ProgressStyle.exit.Fill, getColor=function() return ProgressStyle.exit.Fill end, callback=function(c) ProgressStyle.exit.Fill=c end},
+    {type="colorpicker", title="Background", defaultColor=ProgressStyle.exit.Background, getColor=function() return ProgressStyle.exit.Background end, callback=function(c) ProgressStyle.exit.Background=c end},
+})
+
 addPage(12, {
+    {type="slider", title="Bar Width (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.computer.Width=v end},
+    {type="slider", title="Bar Height (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.computer.Height=v end},
+    {type="slider", title="Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.computer.TextSize=v end},
+    {type="slider", title="Background Transparency", defaultValue=40,minValue=0,maxValue=100,callback=function(v) ProgressStyle.computer.BackgroundTransparency=v end},
+    {type="slider", title="Opener Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.computer.OpenerSize=v end},
+    {type="colorpicker", title="Opener Text Color", defaultColor=ProgressStyle.computer.OpenerColor, getColor=function() return ProgressStyle.computer.OpenerColor end, callback=function(c) ProgressStyle.computer.OpenerColor=c end},
     {type="colorpicker", title="Text Color", defaultColor=ProgressStyle.computer.Text, getColor=function() return ProgressStyle.computer.Text end, callback=function(c) ProgressStyle.computer.Text=c end},
     {type="colorpicker", title="Progress Fill", defaultColor=ProgressStyle.computer.Fill, getColor=function() return ProgressStyle.computer.Fill end, callback=function(c) ProgressStyle.computer.Fill=c end},
     {type="colorpicker", title="Background", defaultColor=ProgressStyle.computer.Background, getColor=function() return ProgressStyle.computer.Background end, callback=function(c) ProgressStyle.computer.Background=c end},
 })
 
 addPage(13, {
+    {type="slider", title="Bar Width (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.door.Width=v end},
+    {type="slider", title="Bar Height (%)", defaultValue=100,minValue=25,maxValue=250,callback=function(v) ProgressStyle.door.Height=v end},
+    {type="slider", title="Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.door.TextSize=v end},
+    {type="slider", title="Background Transparency", defaultValue=40,minValue=0,maxValue=100,callback=function(v) ProgressStyle.door.BackgroundTransparency=v end},
+    {type="slider", title="Opener Text Size (0 = Auto)", defaultValue=0,minValue=0,maxValue=40,callback=function(v) ProgressStyle.door.OpenerSize=v end},
+    {type="colorpicker", title="Opener Text Color", defaultColor=ProgressStyle.door.OpenerColor, getColor=function() return ProgressStyle.door.OpenerColor end, callback=function(c) ProgressStyle.door.OpenerColor=c end},
     {type="colorpicker", title="Text Color", defaultColor=ProgressStyle.door.Text, getColor=function() return ProgressStyle.door.Text end, callback=function(c) ProgressStyle.door.Text=c end},
     {type="colorpicker", title="Progress Fill", defaultColor=ProgressStyle.door.Fill, getColor=function() return ProgressStyle.door.Fill end, callback=function(c) ProgressStyle.door.Fill=c end},
     {type="colorpicker", title="Background", defaultColor=ProgressStyle.door.Background, getColor=function() return ProgressStyle.door.Background end, callback=function(c) ProgressStyle.door.Background=c end},
@@ -5000,7 +5083,7 @@ do
     addPage(11,take(11,function(d) return not objectColors(d) end))
     addPage(20,append(take(10,objects),{nav("Object Customization",19,"settings")}))
     addPage(10,append(take(10,function(d) return not objects(d) and d.type~="page" end),{nav("ESP Customization",11,"settings"),nav("ESP V3 Customization",18,"settings")}))
-    local progress=titles("PC Progress","Personalizar PC Progress","Door Progress","Personalizar Door Progress","Exit Progress","Rescan Progress Objects")
+    local progress=titles("PC Progress","Personalizar PC Progress","Door Progress","Personalizar Door Progress","Exit Progress","Personalizar Exit Progress","Rescan Progress Objects")
     local progressSettings=titles("PC Display Seconds","Exit Display Seconds","Door Display Seconds","Display Opener Name")
     addPage(21,take(9,progressSettings))
     addPage(22,append(take(6,progress),{nav("Progress Settings",21,"settings")}))
