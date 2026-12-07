@@ -4914,9 +4914,8 @@ do
                         end
                         volumes[#volumes+1]=corners
                     end
-                    if (kind == "PC" or kind == "Tube") and object:IsA("Model") then
-                        -- PCs e cápsulas usam a mesma seleção por componentes principais.
-                        -- Para cápsulas, cada componente recebe amostragem arredondada.
+                    if kind == "PC" and object:IsA("Model") then
+                        -- Mantém exatamente a seleção original dos componentes principais do PC.
                         local parts={}
                         for _,part in ipairs(object:GetDescendants()) do
                             if part:IsA("BasePart") and part.Transparency<0.95 then
@@ -4927,22 +4926,15 @@ do
                         table.sort(parts,function(a,b) return a.weight>b.weight end)
                         for i=1,math.min(5,#parts) do
                             local part=parts[i].part
-                            volume(part.CFrame,part.Size,kind=="Tube")
+                            volume(part.CFrame,part.Size,false)
                         end
+                    elseif kind == "Tube" then
+                        -- Cápsula: um único contorno externo do bounding box do modelo.
+                        -- Só 8 vértices são projetados por frame; sem anéis ou peças duplicadas.
+                        volume(cf,size,false)
                     end
-                    if #volumes==0 then volume(cf,size,kind=="Tube") end
-                    local rings = {}
-                    if kind == "Tube" then
-                        for _,y in ipairs({-1,1}) do
-                            local ring={}
-                            for i=0,4 do
-                                local a=i*(2*math.pi/5)
-                                ring[#ring+1]=cf:PointToWorldSpace(Vector3.new(math.cos(a)*size.X/2,y*size.Y/2,math.sin(a)*size.Z/2))
-                            end
-                            rings[#rings+1]=ring
-                        end
-                    end
-                    result[#result+1] = {object=object, volumes=volumes, rings=rings}
+                    if #volumes==0 then volume(cf,size,false) end
+                    result[#result+1] = {object=object, volumes=volumes}
                 end
             end
         end
@@ -4999,19 +4991,8 @@ do
                                         if #poly>=3 then polys[#polys+1]=poly end
                                     end
                                 end
-                                if kind == "Tube" then
-                                    for _,ring in ipairs(entry.rings) do
-                                        for i,a in ipairs(ring) do
-                                            local p=camera:WorldToViewportPoint(a)
-                                            local q=camera:WorldToViewportPoint(ring[i%#ring+1])
-                                            if p.Z>0.05 and q.Z>0.05 then
-                                                line(Vector2.new(p.X,p.Y),Vector2.new(q.X,q.Y),color,alpha,true)
-                                            end
-                                        end
-                                    end
-                                else
-                                    drawPolys(polys,color,alpha,true)
-                                end
+                                -- PCs e cápsulas desenham a silhueta projetada em um único contorno.
+                                drawPolys(polys,color,alpha,true)
                             end
                         end
                     end
