@@ -103,8 +103,11 @@ local function makeBorder(parent, name, size, position, zIndex)
     }, parent)
 end
 
+local isDesktopClient = UserInputService.KeyboardEnabled and not UserInputService.TouchEnabled
 local menuButton = create("TextButton", {
     Name = "MenuButton",
+    Visible = not isDesktopClient,
+    Active = not isDesktopClient,
     Size = UDim2.fromOffset(Theme.menuButtonSize, Theme.menuButtonSize),
     Position = UDim2.new(1, -80, 0, 30),
     BackgroundColor3 = Color3.fromRGB(0, 0, 0),
@@ -1097,7 +1100,7 @@ local function toggleMenu()
     end
 end
 
-State.Values["1:Tecla da UI"] = "W"
+State.Values["1:Tecla da UI"] = "RightShift"
 do
     local conn = UserInputService.InputBegan:Connect(function(input, processed)
         if processed or UserInputService:GetFocusedTextBox() then return end
@@ -4836,7 +4839,7 @@ do
         end
         local m=(a+b)*0.5
         f.Position=UDim2.fromOffset(m.X,m.Y)
-        f.Size=UDim2.fromOffset(d.Magnitude+(objectLine and 0.8 or 0),1.5)
+        f.Size=UDim2.fromOffset(d.Magnitude+(objectLine and 0.8 or 0),1.7)
         f.Rotation=math.deg(math.atan2(d.Y,d.X))
         f.BackgroundColor3=color
         f.BackgroundTransparency=alpha
@@ -4932,8 +4935,8 @@ do
                     if kind == "Tube" then
                         for _,y in ipairs({-1,1}) do
                             local ring={}
-                            for i=0,31 do
-                                local a=i*math.pi/16
+                            for i=0,4 do
+                                local a=i*(2*math.pi/5)
                                 ring[#ring+1]=cf:PointToWorldSpace(Vector3.new(math.cos(a)*size.X/2,y*size.Y/2,math.sin(a)*size.Z/2))
                             end
                             rings[#rings+1]=ring
