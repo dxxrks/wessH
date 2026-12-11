@@ -272,8 +272,8 @@ local Theme = {
 }
 
 local surfaceAlpha = 0.25
-local surfaceRegistry = {}
-local accentRegistry = {}
+local surfaceRegistry = setmetatable({}, {__mode="k"})
+local accentRegistry = setmetatable({}, {__mode="k"})
 local surfaceKeys = {"WindowBg", "GroupBoxBg", "FrameInactive", "FrameActive", "Button", "ButtonHovered", "ButtonActive"}
 local originalSurfaceColors = {}
 for _, k in ipairs(surfaceKeys) do originalSurfaceColors[k] = Theme[k] end
@@ -385,7 +385,7 @@ function Library:CreateWindow(cfg)
     Window.Gui = gui
 
     local blur = New("BlurEffect", { Size = 0, Name = "NeverloseBlur", Parent = Lighting })
-    Tween(blur, 0.4, { Size = cfg.Blur or 12 })
+    if (cfg.Blur or 12) > 0 then Tween(blur, 0.4, { Size = cfg.Blur or 12 }) end
 
     local main = New("Frame", {
         Name = "Main",
@@ -398,6 +398,64 @@ function Library:CreateWindow(cfg)
     main.Visible = true
     main.Active = true
     -- Capture only the GUI pointer; never freeze the character camera.
+    -- Shared UI input lifecycle. No per-control global listeners while idle.
+    local pointer = {}
+    function pointer:StopDrag()
+        local d = self.drag
+        self.drag = nil
+        if not d then return end
+        if d.moveConnection then d.moveConnection:Disconnect() end
+        if d.endConnection then d.endConnection:Disconnect() end
+        if d.finish then d.finish() end
+    end
+    function pointer:StartDrag(input, owner, update, finish)
+        self:StopDrag()
+        local d = {input=input, owner=owner, finish=finish}
+        self.drag = d
+        d.moveConnection = UserInputService.InputChanged:Connect(function(i)
+            if self.drag ~= d then return end
+            if not owner.Parent or not main.Visible then self:StopDrag(); return end
+            if i == input or (input.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then
+                update(i.Position)
+            end
+        end)
+        d.endConnection = UserInputService.InputEnded:Connect(function(i)
+            if self.drag ~= d then return end
+            if i == input or (input.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1) then
+                self:StopDrag()
+            end
+        end)
+        update(input.Position)
+    end
+    function pointer:ClearPopup(owner)
+        local p = self.popup
+        if not p or (owner and p.owner ~= owner) then return end
+        self.popup = nil
+        if p.connection then p.connection:Disconnect() end
+    end
+    function pointer:ClosePopup(immediate)
+        local p = self.popup
+        if not p then return end
+        self:ClearPopup()
+        p.close(immediate)
+    end
+    function pointer:WatchPopup(owner, outside, close)
+        if self.popup and self.popup.owner == owner then return end
+        self:ClosePopup(true)
+        local p = {owner=owner, close=close}
+        self.popup = p
+        p.connection = UserInputService.InputBegan:Connect(function(i)
+            if self.popup ~= p then return end
+            if not owner.Parent then self:ClearPopup(owner); return end
+            if (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1) and outside(i.Position) then
+                self:ClosePopup(false)
+            end
+        end)
+    end
+    local function inside(object, pos)
+        local p, sz = object.AbsolutePosition, object.AbsoluteSize
+        return pos.X >= p.X and pos.X <= p.X+sz.X and pos.Y >= p.Y and pos.Y <= p.Y+sz.Y
+    end
     local heldInput
     local function releaseCapture()
         heldInput = nil
@@ -408,9 +466,19 @@ function Library:CreateWindow(cfg)
     local releaseConnection = UserInputService.InputEnded:Connect(function(i)
         if heldInput and (i == heldInput or (heldInput.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseButton1)) then releaseCapture() end
     end)
-    local focusConnection = UserInputService.WindowFocusReleased:Connect(releaseCapture)
+    local focusConnection = UserInputService.WindowFocusReleased:Connect(function()
+        releaseCapture()
+        pointer:StopDrag()
+    end)
+    gui.DescendantRemoving:Connect(function(o)
+        surfaceRegistry[o] = nil
+        accentRegistry[o] = nil
+        if pointer.drag and pointer.drag.owner == o then pointer:StopDrag() end
+        if pointer.popup and pointer.popup.owner == o then pointer:ClearPopup(o) end
+    end)
     gui.Destroying:Connect(function()
         releaseCapture(); releaseConnection:Disconnect(); focusConnection:Disconnect()
+        pointer:StopDrag(); pointer:ClearPopup()
         if blur.Parent then blur:Destroy() end
     end)
 
@@ -456,7 +524,7 @@ function Library:CreateWindow(cfg)
             resizeOrigin = main.AbsolutePosition
         end
     end)
-    UserInputService.InputChanged:Connect(function(i)
+    local resizeMoveConnection = UserInputService.InputChanged:Connect(function(i)
         if not resizeInput or heldInput ~= resizeInput or not gui.Parent then return end
         if i == resizeInput or (resizeInput.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement) then
             local d = i.Position - resizeStart
@@ -465,9 +533,10 @@ function Library:CreateWindow(cfg)
             rootScale.Scale = math.clamp(resizeScale + (d.X*690+d.Y*500)/(690^2+500^2), math.min(.35,limit), limit)
         end
     end)
-    UserInputService.InputEnded:Connect(function(i)
+    local resizeEndConnection = UserInputService.InputEnded:Connect(function(i)
         if i == resizeInput then resizeInput = nil end
     end)
+    gui.Destroying:Connect(function() resizeMoveConnection:Disconnect(); resizeEndConnection:Disconnect() end)
     local camera = workspace.CurrentCamera
     local viewportConnection
     if camera then
@@ -583,18 +652,19 @@ function Library:CreateWindow(cfg)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 capture(input)
                 dragging, dragStart, startPos, dragInput = true, input.Position, main.Position, input
-                input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+                -- heldInput is released centrally; no per-gesture connection is needed.
             end
         end
         dragArea.InputBegan:Connect(begin)
         topbar.InputBegan:Connect(begin)
-        UserInputService.InputChanged:Connect(function(input)
+        local dragMoveConnection = UserInputService.InputChanged:Connect(function(input)
             if dragging and heldInput == dragInput and (input == dragInput or (dragInput.UserInputType == Enum.UserInputType.MouseButton1 and input.UserInputType == Enum.UserInputType.MouseMovement)) then
                 local d = input.Position - dragStart
                 main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
                 clampWindow()
             end
         end)
+        gui.Destroying:Connect(function() dragMoveConnection:Disconnect() end)
     end
 
     local closeButton = New("TextButton", {
@@ -658,7 +728,9 @@ function Library:CreateWindow(cfg)
     end)
     local function setVisible(visible)
         if not gui.Parent then return end
-        if not visible then releaseCapture() end
+        if not visible then
+            releaseCapture(); pointer:StopDrag(); pointer:ClosePopup(true)
+        end
         main.Visible = visible
         reopen.Visible = not visible and UserInputService.TouchEnabled
         if not visible then
@@ -668,19 +740,27 @@ function Library:CreateWindow(cfg)
                 end
             end
         end
-        Tween(blur, 0.3, { Size = visible and (cfg.Blur or 12) or 0 })
+        local targetBlur = visible and (cfg.Blur or 12) or 0
+        if blur.Size ~= targetBlur then Tween(blur, 0.3, { Size = targetBlur }) end
+        if Window.OnVisibilityChanged then Window.OnVisibilityChanged(visible) end
     end
     Window.SetVisible = function(_, visible) setVisible(visible) end
     Window.IsVisible = function() return main.Visible end
     function Window:SetStyle(color, opacity, speed)
-        borderStroke.Color = color
+        if borderStroke.Color ~= color then borderStroke.Color = color end
         animationScale = speed
-        surfaceAlpha = math.clamp(opacity,0,1)
+        local nextAlpha = math.clamp(opacity,0,1)
+        if nextAlpha == surfaceAlpha then return end
+        surfaceAlpha = nextAlpha
         for obj,entry in pairs(surfaceRegistry) do
-            if obj.Parent then obj.BackgroundTransparency=applyAlpha(entry.base) else surfaceRegistry[obj]=nil end
+            if obj.Parent then
+                local alpha = applyAlpha(entry.base)
+                if obj.BackgroundTransparency ~= alpha then obj.BackgroundTransparency = alpha end
+            else surfaceRegistry[obj]=nil end
         end
     end
     function Window:SetAccent(color)
+        if Theme.Accent == color then return end
         Theme.Accent = color
         local h,sat,val = color:ToHSV()
         local originalHue,originalSat = originalAccent:ToHSV()
@@ -701,7 +781,7 @@ function Library:CreateWindow(cfg)
             elseif not obj.Parent then accentRegistry[obj]=nil end
         end
     end
-    function Window:SetBorderColor(color) borderStroke.Color = color end
+    function Window:SetBorderColor(color) if borderStroke.Color ~= color then borderStroke.Color = color end end
     closeButton.Activated:Connect(function() setVisible(false) end)
     reopen.Activated:Connect(function()
         if not iconMoved then setVisible(true) end
@@ -728,6 +808,7 @@ function Library:CreateWindow(cfg)
 
     -- Profiles use the same theme and live in the highest layer of this ScreenGui.
     function Window:OpenProfilePicker(names, selected, onSelect, onClose)
+        pointer:StopDrag(); pointer:ClosePopup(true)
         for _,child in ipairs(gui:GetChildren()) do
             if child:IsA("GuiObject") and child ~= main and child ~= reopen then child.Visible=false end
         end
@@ -820,6 +901,7 @@ function Library:CreateWindow(cfg)
 
         function Tab:Select()
             if Window.CurrentTab == Tab then return end
+            pointer:StopDrag(); pointer:ClosePopup(true)
             for _, t in ipairs(Window.Tabs) do
                 Tween(t.Button, .3, { BackgroundTransparency = 1 })
                 t.SubBar.Visible = false
@@ -853,6 +935,7 @@ function Library:CreateWindow(cfg)
             Sub.Button, Sub.Page = sb, page
 
             function Sub:Select()
+                pointer:StopDrag(); pointer:ClosePopup(true)
                 for _, s in ipairs(Tab.Subtabs) do
                     s.Page.Visible = false
                     Tween(s.Button, .3, { BackgroundTransparency = 1 })
@@ -951,29 +1034,41 @@ function Library:CreateWindow(cfg)
                     }, { Corner(4), Stroke() })
                     local vt = Label({ Text = "", TextSize = 14, TextXAlignment = Enum.TextXAlignment.Center, Size = UDim2.fromScale(1, 1), Parent = box })
                     local obj = {}
-                    function obj:Set(v, instant)
+                    local motion = {}
+                    function obj:Set(v, instant, fromDrag)
                         v = math.clamp(v, min, max)
                         if not o.Decimals then v = math.floor(v + 0.5) else v = math.floor(v * 10 ^ o.Decimals + .5) / 10 ^ o.Decimals end
+                        if fromDrag and v == val then return end
                         val = v
                         local p = max == min and 0 or (v - min) / (max - min)
-                        local t = instant and 0 or .12
-                        Tween(fill, t, { Size = UDim2.new(p, 0, 1, 0) })
-                        Tween(grab, t, { Position = UDim2.new(p, -2, 0.5, 0) })
-                        vt.Text = tostring(v) .. suffix
+                        if motion.fill then motion.fill:Cancel(); motion.fill = nil end
+                        if motion.grab then motion.grab:Cancel(); motion.grab = nil end
+                        local fillSize, grabPosition = UDim2.new(p, 0, 1, 0), UDim2.new(p, -2, 0.5, 0)
+                        if instant then
+                            fill.Size = fillSize
+                            grab.Position = grabPosition
+                        else
+                            motion.fill = Tween(fill, .12, { Size = fillSize })
+                            motion.grab = Tween(grab, .12, { Position = grabPosition })
+                        end
+                        local text = tostring(v) .. suffix
+                        if vt.Text ~= text then vt.Text = text end
                         flag(o.Flag, v)
                         if o.Callback then o.Callback(v) end
                     end
                     function obj:Get() return val end
-                    local sliding = false
-                    local function update(x) obj:Set(min + (max - min) * math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)) end
+                    local function update(pos)
+                        local width = bar.AbsoluteSize.X
+                        if width > 0 then obj:Set(min + (max - min) * math.clamp((pos.X - bar.AbsolutePosition.X) / width, 0, 1), true, true) end
+                    end
                     bar.InputBegan:Connect(function(i)
-                        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then sliding = true; update(i.Position.X) end
+                        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                            pointer:StartDrag(i, bar, update)
+                        end
                     end)
-                    UserInputService.InputEnded:Connect(function(i)
-                        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then sliding = false end
-                    end)
-                    UserInputService.InputChanged:Connect(function(i)
-                        if sliding and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then update(i.Position.X) end
+                    bar.Destroying:Connect(function()
+                        if motion.fill then motion.fill:Cancel(); motion.fill = nil end
+                        if motion.grab then motion.grab:Cancel(); motion.grab = nil end
                     end)
                     obj:Set(val, true)
                     return obj
@@ -1016,9 +1111,11 @@ function Library:CreateWindow(cfg)
                             b.Activated:Connect(function() obj:Set(it); obj:Close() end)
                         end
                     end
-                    function obj:Close()
+                    function obj:Close(immediate)
                         open = false
-                        Tween(popup, .15, { Size = UDim2.fromOffset(130, 0) }).Completed:Connect(function() if not open then popup.Visible = false end end)
+                        pointer:ClearPopup(popup)
+                        if immediate then popup.Visible = false; popup.Size = UDim2.fromOffset(130,0); return end
+                        Tween(popup, .15, { Size = UDim2.fromOffset(130, 0) }).Completed:Once(function() if not open and popup.Parent then popup.Visible = false end end)
                     end
                     function obj:Open()
                         open = true
@@ -1026,6 +1123,8 @@ function Library:CreateWindow(cfg)
                         local ap = box.AbsolutePosition
                         placePopup(popup, ap.X, ap.Y + box.AbsoluteSize.Y, 130, math.min(#items, 8)*20)
                         popup.Visible = true
+                        pointer:WatchPopup(popup, function(pos) return not inside(popup,pos) and not inside(box,pos) end,
+                            function(immediate) obj:Close(immediate) end)
                         Tween(popup, .2, { Size = UDim2.fromOffset(130, math.min(#items, 8) * 20) })
                     end
                     function obj:Set(v)
@@ -1038,15 +1137,7 @@ function Library:CreateWindow(cfg)
                     box.MouseEnter:Connect(function() Tween(box, .2, { BackgroundColor3 = Theme.FrameInactive:Lerp(Theme.FrameActive, .5) }) end)
                     box.MouseLeave:Connect(function() Tween(box, .2, { BackgroundColor3 = Theme.FrameInactive }) end)
                     box.Activated:Connect(function() if open then obj:Close() else obj:Open() end end)
-                    UserInputService.InputBegan:Connect(function(i)
-                        if open and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-                            local m, p, s = i.Position, popup.AbsolutePosition, popup.AbsoluteSize
-                            local b, bs = box.AbsolutePosition, box.AbsoluteSize
-                            local inPop = m.X >= p.X and m.X <= p.X + s.X and m.Y >= p.Y and m.Y <= p.Y + s.Y
-                            local inBox = m.X >= b.X and m.X <= b.X + bs.X and m.Y >= b.Y and m.Y <= b.Y + bs.Y
-                            if not inPop and not inBox then obj:Close() end
-                        end
-                    end)
+                    popup.Destroying:Connect(function() pointer:ClearPopup(popup) end)
                     flag(o.Flag, sel)
                     return obj
                 end
@@ -1091,7 +1182,7 @@ function Library:CreateWindow(cfg)
                     }, { Corner(8) })
 
                     local pop = New("Frame", {
-                        Visible = false, ZIndex = 60, Size = UDim2.fromOffset(180, 214),
+                        Visible = false, ZIndex = 60, Size = UDim2.fromOffset(180, 266),
                         BackgroundColor3 = Theme.FrameInactive, Parent = gui,
                     }, { Corner(4), Stroke() })
                     local popScale = New("UIScale", {Scale=1, Parent=pop})
@@ -1124,10 +1215,37 @@ function Library:CreateWindow(cfg)
                     local aKnob = New("Frame", { ZIndex = 62, Size = UDim2.fromOffset(12, 12), AnchorPoint = Vector2.new(.5, .5),
                         Position = UDim2.new(alpha, 0, .5, 0), BackgroundColor3 = Color3.fromHSV(h, s, v), ThemeIgnore=true, Parent = abar }, { Corner(6) })
 
+                    local hexBox = New("TextBox", {
+                        Name = "ColorHex", ZIndex = 61, Size = UDim2.fromOffset(164, 20), Position = UDim2.fromOffset(8, 212),
+                        BackgroundColor3 = Theme.Button, Text = "", ClearTextOnFocus = false,
+                        Font = Theme.Font, TextSize = Theme.TextSize, TextColor3 = Theme.Text,
+                        TextXAlignment = Enum.TextXAlignment.Center, Parent = pop,
+                    }, { Corner(4), Stroke() })
+                    local function pickerButton(name, x)
+                        local button = New("TextButton", {
+                            Name = name, ZIndex = 61, Size = UDim2.fromOffset(79, 22), Position = UDim2.fromOffset(x, 237),
+                            BackgroundColor3 = Theme.Button, AutoButtonColor = false,
+                            Text = name, Font = Theme.Font, TextSize = Theme.TextSize, TextColor3 = Theme.TextDisabled, Parent = pop,
+                        }, { Corner(4), Stroke() })
+                        button.MouseEnter:Connect(function() Tween(button, .15, {BackgroundColor3 = Theme.ButtonHovered}); button.TextColor3 = Theme.Text end)
+                        button.MouseLeave:Connect(function() Tween(button, .15, {BackgroundColor3 = Theme.Button}); button.TextColor3 = Theme.TextDisabled end)
+                        return button
+                    end
+                    local copyButton = pickerButton("Copy", 8)
+                    local pasteButton = pickerButton("Paste", 93)
+                    local function hexOf(c)
+                        return string.format("#%02X%02X%02X", math.floor(c.R*255+.5), math.floor(c.G*255+.5), math.floor(c.B*255+.5))
+                    end
+                    local function parseHex(text)
+                        local hex = text:match("^%s*#?(%x%x%x%x%x%x)%s*$")
+                        if not hex then return nil end
+                        return Color3.fromRGB(tonumber(hex:sub(1,2),16), tonumber(hex:sub(3,4),16), tonumber(hex:sub(5,6),16))
+                    end
                     local obj = {}
                     local function refresh()
                         local c = Color3.fromHSV(h, s, v)
                         prev.BackgroundColor3 = c
+                        if not hexBox:IsFocused() then hexBox.Text = hexOf(c) end
                         sv.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
                         svKnob.Position = UDim2.fromScale(s, 1 - v)
                         hueKnob.Position = UDim2.new(h, 0, .5, 0); hueKnob.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
@@ -1138,44 +1256,66 @@ function Library:CreateWindow(cfg)
                     function obj:Set(c, a) h, s, v = c:ToHSV(); alpha = a or alpha; refresh() end
                     function obj:Get() return Color3.fromHSV(h, s, v), alpha end
 
+                    hexBox.FocusLost:Connect(function()
+                        local c = parseHex(hexBox.Text)
+                        if c and hexOf(c) ~= hexOf(Color3.fromHSV(h,s,v)) then obj:Set(c) end
+                        hexBox.Text = hexOf(Color3.fromHSV(h,s,v))
+                    end)
+                    copyButton.Activated:Connect(function()
+                        local c, a = obj:Get()
+                        Library.ColorClipboard = {color = c, alpha = a}
+                        hexBox.Text = hexOf(c)
+                        if type(setclipboard) == "function" then pcall(setclipboard, hexBox.Text) end
+                        copyButton.Text = "Copied"
+                        task.delay(.8, function() if copyButton.Parent then copyButton.Text = "Copy" end end)
+                    end)
+                    pasteButton.Activated:Connect(function()
+                        local copied = Library.ColorClipboard
+                        if not copied then return end
+                        obj:Set(copied.color, copied.alpha)
+                        pasteButton.Text = "Pasted"
+                        task.delay(.8, function() if pasteButton.Parent then pasteButton.Text = "Paste" end end)
+                    end)
+
                     local mode
                     local function drag(pos)
-                        if mode == "sv" then
+                        local oldH, oldS, oldV, oldA = h,s,v,alpha
+                        if mode == "sv" and sv.AbsoluteSize.X > 0 and sv.AbsoluteSize.Y > 0 then
                             s = math.clamp((pos.X - sv.AbsolutePosition.X) / sv.AbsoluteSize.X, 0, 1)
                             v = 1 - math.clamp((pos.Y - sv.AbsolutePosition.Y) / sv.AbsoluteSize.Y, 0, 1)
-                        elseif mode == "h" then
+                        elseif mode == "h" and hue.AbsoluteSize.X > 0 then
                             h = math.clamp((pos.X - hue.AbsolutePosition.X) / hue.AbsoluteSize.X, 0, 0.999)
-                        elseif mode == "a" then
+                        elseif mode == "a" and abar.AbsoluteSize.X > 0 then
                             alpha = math.clamp((pos.X - abar.AbsolutePosition.X) / abar.AbsoluteSize.X, 0, 1)
                         end
-                        refresh()
+                        if h ~= oldH or s ~= oldS or v ~= oldV or alpha ~= oldA then refresh() end
                     end
                     for el, m in pairs({ [sv] = "sv", [hue] = "h", [abar] = "a" }) do
                         el.InputBegan:Connect(function(i)
-                            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then mode = m; drag(i.Position) end
+                            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                                pointer:StopDrag()
+                                mode = m
+                                pointer:StartDrag(i, pop, drag, function() mode = nil end)
+                            end
                         end)
                     end
-                    UserInputService.InputChanged:Connect(function(i)
-                        if mode and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then drag(i.Position) end
-                    end)
-                    UserInputService.InputEnded:Connect(function(i)
-                        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then mode = nil end
-                    end)
+                    local function closePicker()
+                        if pointer.drag and pointer.drag.owner == pop then pointer:StopDrag() end
+                        pointer:ClearPopup(pop)
+                        pop.Visible = false
+                    end
                     prev.Activated:Connect(function()
-                        pop.Visible = not pop.Visible
+                        if pop.Visible then closePicker(); return end
+                        pointer:WatchPopup(pop, function(pos) return not inside(pop,pos) and not inside(prev,pos) end, closePicker)
+                        pop.Visible = true
                         local ap = prev.AbsolutePosition
                         local view = viewport()
-                        popScale.Scale = math.max(.05, math.min(1.10, (view.X-16)/180, (view.Y-16)/214))
-                        placePopup(pop, ap.X + prev.AbsoluteSize.X + 8, ap.Y, 180*popScale.Scale, 214*popScale.Scale)
+                        popScale.Scale = math.max(.05, math.min(1.10, (view.X-16)/180, (view.Y-16)/266))
+                        placePopup(pop, ap.X + prev.AbsoluteSize.X + 8, ap.Y, 180*popScale.Scale, 266*popScale.Scale)
                     end)
-                    UserInputService.InputBegan:Connect(function(i)
-                        if pop.Visible and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
-                            local m, p, sz = i.Position, pop.AbsolutePosition, pop.AbsoluteSize
-                            local b = prev.AbsolutePosition
-                            local inPop = m.X >= p.X and m.X <= p.X + sz.X and m.Y >= p.Y and m.Y <= p.Y + sz.Y
-                            local inPrev = m.X >= b.X and m.X <= b.X + prev.AbsoluteSize.X and m.Y >= b.Y and m.Y <= b.Y + prev.AbsoluteSize.Y
-                            if not inPop and not inPrev then pop.Visible = false end
-                        end
+                    pop.Destroying:Connect(function()
+                        if pointer.drag and pointer.drag.owner == pop then pointer:StopDrag() end
+                        pointer:ClearPopup(pop)
                     end)
                     refresh()
                     return obj
@@ -1207,7 +1347,7 @@ function Library:CreateWindow(cfg)
                     }, { Corner(3), Stroke() })
                     local listening = false
                     b.Activated:Connect(function() listening = true; b.Text = "..." end)
-                    UserInputService.InputBegan:Connect(function(i, gp)
+                    local bindConnection = UserInputService.InputBegan:Connect(function(i, gp)
                         if listening and i.UserInputType == Enum.UserInputType.Keyboard then
                             listening = false
                             key = (i.KeyCode ~= Enum.KeyCode.Escape) and i.KeyCode or nil
@@ -1217,6 +1357,7 @@ function Library:CreateWindow(cfg)
                             task.spawn(o.Callback, key)
                         end
                     end)
+                    b.Destroying:Connect(function() bindConnection:Disconnect() end)
                     flag(o.Flag, key)
                 end
 
@@ -2007,7 +2148,7 @@ local function getDoorLeafParts(doorModel)
 end
 
 -- Cache vinculado a uma partida, independente dos estados dos toggles.
-State.ObjectRound = {Map=nil, Revision=0, ReadyAt=math.huge, ExitObjects=nil, NativeObjects={}, NativeRevision=-1, NativeConnections={}}
+State.ObjectRound = {Map=nil, Revision=0, ReadyAt=math.huge, ExitObjects=nil, NativeObjects={}, NativeRevision=-1, NativeConnections={}, DoorMap=nil, DoorRevision=-1, DoorObjects=nil}
 
 local function findMapObjects(kind, mapOverride)
     local map = mapOverride or getCurrentMap()
@@ -2111,6 +2252,20 @@ local function refreshMapESP(kind, enabled)
             round.ExitObjects = findMapObjects(kind, round.Map)
         end
         currentObjects = round.ExitObjects
+    elseif kind == "Door" then
+        -- Cache de objetos por mapa/revisao; o desenho existente nao muda.
+        local doorMap=getCurrentMap()
+        if not doorMap then
+            round.DoorMap=nil; round.DoorObjects=nil
+            clearMapHighlights("Door")
+            return
+        end
+        if round.DoorMap~=doorMap or round.DoorRevision~=round.Revision or not round.DoorObjects then
+            round.DoorMap=doorMap
+            round.DoorRevision=round.Revision
+            round.DoorObjects=findMapObjects(kind,doorMap)
+        end
+        currentObjects=round.DoorObjects
     else
         currentObjects = findMapObjects(kind)
     end
@@ -2460,137 +2615,108 @@ end
 local AdvancedFeatures = (function()
 local NoFogAtmospheres = {}
 local NoFogConnection = nil
-local BlackFogAtmospheres = {}
-local BlackFogConnection = nil
-local BlackFogSavedColor = Lighting.FogColor
-local BlackFogSkies = {}
-local BlackFogSkyConnections = {}
-local BlackFogCreatedSky = nil
-local BlackSkyAsset = nil
-local BlackSkyFaces = {"SkyboxBk", "SkyboxDn", "SkyboxFt", "SkyboxLf", "SkyboxRt", "SkyboxUp"}
-
--- Cria uma textura PNG preta local e a registra como asset do executor.
--- Isso permite preencher as seis faces sem depender de um ID publicado no Roblox.
-local function getBlackSkyAsset()
-    if BlackSkyAsset then return BlackSkyAsset end
-    if type(writefile) ~= "function" then
-        warn("[WessH] Blackfog: Delta nao disponibilizou writefile; nao foi possivel criar a textura preta.")
-        return nil
+-- Blackfog: atmosfera densa e escura, sem alterar Sky, sol ou nuvens.
+local blackFog = {enabled=false, records={}, signals={}, created=nil, queued=false, applying=false, generation=0}
+local fogPreset = {Color=Color3.new(0,0,0), Decay=Color3.new(0,0,0), Density=0.75, Offset=0, Haze=6, Glare=0}
+local queueBlackFogRefresh
+local function releaseFogRecord(obj, record)
+    blackFog.records[obj]=nil
+    for _,connection in ipairs(record.signals) do connection:Disconnect() end
+    if obj~=blackFog.created then
+        for prop,value in pairs(record.saved) do pcall(function() obj[prop]=value end) end
     end
-    local bytes = string.char(137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,2,0,0,0,2,8,2,0,0,0,253,212,154,115,0,0,0,11,73,68,65,84,120,156,99,96,64,6,0,0,14,0,1,169,145,115,177,0,0,0,0,73,69,78,68,174,66,96,130)
-    local path = "WessH_BlackSky.png"
-    local okWrite = pcall(writefile, path, bytes)
-    if not okWrite then
-        warn("[WessH] Blackfog: falha ao gravar a textura preta local.")
-        return nil
-    end
-    local getter = type(getcustomasset) == "function" and getcustomasset or (type(getsynasset) == "function" and getsynasset or nil)
-    if not getter then
-        warn("[WessH] Blackfog: Delta nao disponibilizou getcustomasset/getsynasset; as seis faces nao podem receber a textura local.")
-        return nil
-    end
-    local okAsset, asset = pcall(getter, path)
-    if okAsset and type(asset) == "string" and asset ~= "" then
-        BlackSkyAsset = asset
-        return BlackSkyAsset
-    end
-    warn("[WessH] Blackfog: o executor nao conseguiu registrar a textura preta local.")
-    return nil
 end
-
-local function applyBlackFogSky(obj)
-    if not obj or not obj:IsA("Sky") then return end
-    local asset = getBlackSkyAsset()
-    if not asset then return end
-    if not BlackFogSkies[obj] then
-        local saved = {}
-        for _, property in ipairs(BlackSkyFaces) do saved[property] = obj[property] end
-        BlackFogSkies[obj] = saved
-        local connections = {}
-        for _, property in ipairs(BlackSkyFaces) do
-            connections[#connections + 1] = obj:GetPropertyChangedSignal(property):Connect(function()
-                if FeatureState.BlackFog and obj.Parent and obj[property] ~= asset then
-                    pcall(function() obj[property] = asset end)
-                end
-            end)
+local function applyBlackFog()
+    if not blackFog.enabled or blackFog.applying then return end
+    blackFog.applying=true
+    local ok,err=pcall(function()
+        local found=false
+        for _,obj in ipairs(Lighting:GetChildren()) do
+            if obj:IsA("Atmosphere") and obj~=blackFog.created then found=true end
         end
-        BlackFogSkyConnections[obj] = connections
-    end
-    for _, property in ipairs(BlackSkyFaces) do
-        if obj[property] ~= asset then pcall(function() obj[property] = asset end) end
-    end
+        if found and blackFog.created then
+            local own=blackFog.created
+            local record=blackFog.records[own]
+            if record then releaseFogRecord(own,record) end
+            blackFog.created=nil
+            own:Destroy()
+        end
+        if not found and (not blackFog.created or blackFog.created.Parent~=Lighting) then
+            if blackFog.created then
+                local own=blackFog.created
+                if blackFog.records[own] then releaseFogRecord(own,blackFog.records[own]) end
+                pcall(function() own:Destroy() end)
+            end
+            local own=Instance.new("Atmosphere")
+            own.Name="WessH_BlackFogAtmosphere"
+            for prop,value in pairs(fogPreset) do own[prop]=value end
+            blackFog.created=own
+            own.Parent=Lighting
+        end
+        for obj,record in pairs(blackFog.records) do
+            if obj.Parent~=Lighting then releaseFogRecord(obj,record) end
+        end
+        for _,obj in ipairs(Lighting:GetChildren()) do
+            if obj:IsA("Atmosphere") then
+                local record=blackFog.records[obj]
+                if not record then
+                    record={saved={},signals={}}
+                    blackFog.records[obj]=record
+                    for property in pairs(fogPreset) do
+                        local prop=property
+                        record.saved[prop]=obj[prop]
+                        table.insert(record.signals,obj:GetPropertyChangedSignal(prop):Connect(function()
+                            if not blackFog.enabled or blackFog.applying or blackFog.records[obj]~=record or obj.Parent~=Lighting then return end
+                            if obj[prop]~=fogPreset[prop] then
+                                record.saved[prop]=obj[prop]
+                                queueBlackFogRefresh()
+                            end
+                        end))
+                    end
+                end
+                for prop,value in pairs(fogPreset) do
+                    if obj[prop]~=value then obj[prop]=value end
+                end
+            end
+        end
+    end)
+    blackFog.applying=false
+    if not ok then error(err,0) end
 end
-
-local function applyBlackFogAtmosphere(obj)
-    if not obj or not obj:IsA("Atmosphere") then return end
-    if not BlackFogAtmospheres[obj] then
-        BlackFogAtmospheres[obj] = {
-            Color = obj.Color, Decay = obj.Decay, Density = obj.Density,
-            Haze = obj.Haze, Glare = obj.Glare, Offset = obj.Offset,
-        }
-    end
-    pcall(function()
-        obj.Color = Color3.new(0, 0, 0)
-        obj.Decay = Color3.new(0, 0, 0)
-        obj.Density = 0.35
-        obj.Haze = 10
-        obj.Glare = 0
+queueBlackFogRefresh=function()
+    if not blackFog.enabled or blackFog.applying or blackFog.queued then return end
+    blackFog.queued=true
+    local generation=blackFog.generation
+    task.defer(function()
+        if generation~=blackFog.generation then return end
+        blackFog.queued=false
+        local ok,err=pcall(applyBlackFog)
+        if not ok then warn("[WessH Blackfog] "..tostring(err)) end
     end)
 end
-
 local function setBlackFog(enabled)
-    if FeatureState.BlackFog == enabled then return end
-    FeatureState.BlackFog = enabled
+    enabled=enabled==true
+    FeatureState.BlackFog=enabled
+    if blackFog.enabled==enabled then return end
+    blackFog.enabled=enabled
+    blackFog.generation=blackFog.generation+1
+    blackFog.queued=false
     if enabled then
-        BlackFogSavedColor = Lighting.FogColor
-        Lighting.FogColor = Color3.new(0, 0, 0)
-        for _, obj in ipairs(Lighting:GetDescendants()) do
-            if obj:IsA("Sky") then applyBlackFogSky(obj) end
-            if obj:IsA("Atmosphere") then applyBlackFogAtmosphere(obj) end
-        end
-        if not Lighting:FindFirstChildOfClass("Sky") then
-            local sky = Instance.new("Sky")
-            sky.Name = "WessH_BlackFogSky"
-            BlackFogCreatedSky = sky
-            sky.Parent = Lighting
-            applyBlackFogSky(sky)
-        end
-        if BlackFogConnection then BlackFogConnection:Disconnect() end
-        BlackFogConnection = Lighting.DescendantAdded:Connect(function(obj)
-            if FeatureState.BlackFog then
-                task.defer(function()
-                    if not FeatureState.BlackFog or not obj.Parent then return end
-                    if obj:IsA("Sky") then applyBlackFogSky(obj) end
-                    if obj:IsA("Atmosphere") then applyBlackFogAtmosphere(obj) end
-                end)
-            end
-        end)
+        table.insert(blackFog.signals,Lighting.ChildAdded:Connect(function(obj)
+            if obj:IsA("Atmosphere") then queueBlackFogRefresh() end
+        end))
+        table.insert(blackFog.signals,Lighting.ChildRemoved:Connect(function(obj)
+            if obj:IsA("Atmosphere") then queueBlackFogRefresh() end
+        end))
+        applyBlackFog()
     else
-        if BlackFogConnection then BlackFogConnection:Disconnect(); BlackFogConnection = nil end
-        Lighting.FogColor = BlackFogSavedColor
-        for sky, props in pairs(BlackFogSkies) do
-            local connections = BlackFogSkyConnections[sky]
-            if connections then
-                for _, connection in ipairs(connections) do pcall(function() connection:Disconnect() end) end
-            end
-            if sky then
-                for property, value in pairs(props) do pcall(function() sky[property] = value end) end
-            end
-            BlackFogSkyConnections[sky] = nil
-            BlackFogSkies[sky] = nil
-        end
-        if BlackFogCreatedSky then
-            pcall(function() BlackFogCreatedSky:Destroy() end)
-            BlackFogCreatedSky = nil
-        end
-        for atmosphere, props in pairs(BlackFogAtmospheres) do
-            if atmosphere then
-                for property, value in pairs(props) do
-                    pcall(function() atmosphere[property] = value end)
-                end
-            end
-            BlackFogAtmospheres[atmosphere] = nil
-        end
+        for _,connection in ipairs(blackFog.signals) do connection:Disconnect() end
+        table.clear(blackFog.signals)
+        for obj,record in pairs(blackFog.records) do releaseFogRecord(obj,record) end
+        local own=blackFog.created
+        blackFog.created=nil
+        if own then pcall(function() own:Destroy() end) end
+        blackFog.applying=false
     end
 end
 local function suppressAtmosphere(atmosphere)
@@ -2613,7 +2739,9 @@ local function setNoFog(enabled)
         for _,obj in ipairs(Lighting:GetDescendants()) do suppressAtmosphere(obj) end
         if NoFogConnection then NoFogConnection:Disconnect() end
         NoFogConnection = Lighting.DescendantAdded:Connect(function(obj)
-            if FeatureState.NoFog then task.defer(suppressAtmosphere,obj) end
+            if FeatureState.NoFog then task.defer(function()
+                if FeatureState.NoFog and NoFogConnection and obj.Parent then suppressAtmosphere(obj) end
+            end) end
         end)
     else
         if NoFogConnection then NoFogConnection:Disconnect(); NoFogConnection=nil end
@@ -2649,6 +2777,7 @@ local function applyAntiLagObject(obj)
         if not AntiLagSaved[obj] then AntiLagSaved[obj]={Enabled=obj.Enabled} end
         obj.Enabled=false
     elseif obj:IsA("PostEffect") then
+        if obj.Name=="WessH_GammaCalibration" then return end
         if not AntiLagLightingSaved[obj] then AntiLagLightingSaved[obj]={Enabled=obj.Enabled} end
         obj.Enabled=false
     end
@@ -2804,9 +2933,34 @@ local function openTeleportPlayerPopup()
     popup.Destroying:Connect(function() changed:Disconnect(); ended:Disconnect() end)
 end
 
+    -- Nofog e Blackfog sao mutuamente exclusivos.
+    local function syncFogToggles()
+        State.Values["15:Blackfog"]=blackFog.enabled
+        State.Values["15:Nofog"]=NoFogConnection~=nil
+        if State.SyncControls then State.SyncControls() end
+    end
+    local function toggleBlackFog(enabled)
+        if enabled and NoFogConnection then setNoFog(false) end
+        setBlackFog(enabled)
+        syncFogToggles()
+    end
+    local function toggleNoFog(enabled)
+        if enabled and blackFog.enabled then setBlackFog(false) end
+        if enabled or NoFogConnection then setNoFog(enabled) else FeatureState.NoFog=false end
+        syncFogToggles()
+    end
+    screenGui.Destroying:Connect(function() setBlackFog(false) end)
     return {
-        setNoFog = setNoFog,
-        setBlackFog = setBlackFog,
+        setNoFog = toggleNoFog,
+        setBlackFog = toggleBlackFog,
+        setBlackFogDensity = function(v)
+            local percent=math.clamp(math.floor((tonumber(v) or 75)+0.5),0,100)
+            State.Values["15:Blackfog Density"]=percent
+            local density=percent/100
+            if fogPreset.Density==density then return end
+            fogPreset.Density=density
+            queueBlackFogRefresh()
+        end,
         setAntiLag = setAntiLag,
         setNoLight = setNoLight,
         setFPSCap = setFPSCap,
@@ -2814,12 +2968,6 @@ end
         openTeleportPlayerPopup = openTeleportPlayerPopup,
     }
 end)()
-
-local function setBlackFog(enabled)
-    FeatureState.BlackFog = enabled
-    if enabled then Lighting.Brightness = 0; Lighting.Ambient = Color3.new(0,0,0); Lighting.OutdoorAmbient = Color3.new(0,0,0)
-    else Lighting.Brightness = SavedLighting.Brightness; Lighting.Ambient = SavedLighting.Ambient; Lighting.OutdoorAmbient = SavedLighting.OutdoorAmbient end
-end
 
 local function applySoundBoost(enabled)
     for _, sound in ipairs(game:GetDescendants()) do
@@ -3742,6 +3890,20 @@ task.spawn(function()
     local round = State.ObjectRound
     local lastMap, lastExitRevision, lastExitFlag, lastNativeRevision, lastPCFlag, lastTubeFlag
     local activeValue, mapValue, activeConnection, mapConnection
+    local doorWatchMap, doorAdded, doorRemoved
+    local function disconnectDoorWatch()
+        if doorAdded then doorAdded:Disconnect(); doorAdded=nil end
+        if doorRemoved then doorRemoved:Disconnect(); doorRemoved=nil end
+        doorWatchMap=nil
+    end
+    local function invalidateDoors(obj)
+        if not FeatureState.DoorESP then return end
+        local name=string.lower(obj.Name)
+        if (obj:IsA("Model") and (name=="singledoor" or name=="doubledoor")) or
+            (obj:IsA("BasePart") and obj.Name=="DoorBoard") then
+            round.DoorObjects=nil
+        end
+    end
     local function syncRound()
         local active = ReplicatedStorage:FindFirstChild("IsGameActive")
         local map = getCurrentMap()
@@ -3763,7 +3925,9 @@ task.spawn(function()
     end
     screenGui.Destroying:Connect(function()
         disconnect()
+        disconnectDoorWatch()
         round.Map=nil; round.Revision = round.Revision + 1; round.ExitObjects=nil
+        round.DoorMap=nil; round.DoorObjects=nil
         clearMapHighlights()
     end)
     while screenGui.Parent do
@@ -3780,10 +3944,25 @@ task.spawn(function()
         local map = getCurrentMap()
         if map ~= lastMap then
             clearMapHighlights("Door")
+            round.DoorMap=nil; round.DoorObjects=nil
             lastMap = map
         end
-        -- Portas continuam dinamicas; PCs, capsulas e saidas nao sao revarridos.
-        if FeatureState.DoorESP then refreshMapESP("Door", true) end
+        -- Descobre portas uma vez por mapa/revisao, como os objetos nativos.
+        -- Alteracoes estruturais invalidam a lista; o contorno continua dinamico.
+        local wantedDoorMap=FeatureState.DoorESP and map or nil
+        if doorWatchMap~=wantedDoorMap then
+            disconnectDoorWatch()
+            round.DoorObjects=nil
+            if wantedDoorMap then
+                doorWatchMap=wantedDoorMap
+                doorAdded=doorWatchMap.DescendantAdded:Connect(invalidateDoors)
+                doorRemoved=doorWatchMap.DescendantRemoving:Connect(invalidateDoors)
+            end
+        end
+        if FeatureState.DoorESP and map and
+            (not round.DoorObjects or round.DoorMap~=map or round.DoorRevision~=round.Revision) then
+            refreshMapESP("Door", true)
+        end
         if not round.Map or os.clock() >= round.ReadyAt then
             if lastNativeRevision ~= round.Revision or lastPCFlag ~= FeatureState.PCESP or lastTubeFlag ~= FeatureState.TubeESP then
                 lastNativeRevision, lastPCFlag, lastTubeFlag = round.Revision, FeatureState.PCESP, FeatureState.TubeESP
@@ -3798,6 +3977,7 @@ task.spawn(function()
         task.wait(0.35)
     end
     disconnect()
+    disconnectDoorWatch()
 end)
 
 -- ESP | Efeito luminoso experimental apenas nos outlines dos jogadores.
@@ -3843,7 +4023,7 @@ do
         if not FeatureState.DoorESP then return end
         local now=os.clock()
         if now<nextUpdate then return end
-        nextUpdate=now+1/30
+        nextUpdate=now+1/60
         local camera = Workspace.CurrentCamera
         if not camera then return end
         for object, visual in pairs(MapHighlights) do
@@ -4460,97 +4640,75 @@ addPage(15, {
     {type="slider", title="FOV", description="Ajusta o campo de visão da câmera local.", defaultValue=70,minValue=40,maxValue=120,callback=function(v) if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=v end end},
     {type="invoke", title="Reset FOV", callback=function() if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView=70 end end},
     {type="toggle", title="Nofog", description="Remove fog e Atmosphere localmente; restaura os valores ao desligar.", callback=AdvancedFeatures.setNoFog},
-    {type="toggle", title="Blackfog", description="Aplica textura preta nas seis faces do ceu em tempo real; restaura ao desligar.", isOn=true, callback=AdvancedFeatures.setBlackFog},
+    {type="toggle", title="Blackfog", description="Atmosfera preta, sem alterar as texturas do ceu.", isOn=true, callback=AdvancedFeatures.setBlackFog},
+    {type="slider", title="Blackfog Density", description="Densidade da atmosfera preta (0 a 100).", defaultValue=75,minValue=0,maxValue=100,callback=AdvancedFeatures.setBlackFogDensity},
     {type="toggle", title="Nolight", description="Desativa luzes e beams do mapa localmente; restaura ao desligar.", callback=AdvancedFeatures.setNoLight},
 })
 
 
 do
--- Calibracao visual: aproxima a gama por exposicao e cor, sem loops por frame.
--- O Roblox nao fornece uma curva de gamma de monitor via ColorCorrectionEffect.
-local GammaCorrection = Lighting:FindFirstChild("WessH_GammaCalibration")
-if not GammaCorrection or not GammaCorrection:IsA("ColorCorrectionEffect") then
-    GammaCorrection=Instance.new("ColorCorrectionEffect")
-    GammaCorrection.Name="WessH_GammaCalibration"
-    GammaCorrection.Parent=Lighting
+-- Color Calibrator: controles de intensidade ampliada, conversao aproximada
+-- para ColorCorrectionEffect. Hue Filter e uma tonalizacao, nao rotacao HSL.
+local defaults={contrast=88,brightness=100,saturation=123,hue=0,opacity=100}
+local calibration={enabled=false,contrast=88,brightness=100,saturation=123,hue=0,opacity=100}
+local correction=Lighting:FindFirstChild("WessH_GammaCalibration")
+if not correction or not correction:IsA("ColorCorrectionEffect") then
+    correction=Instance.new("ColorCorrectionEffect")
+    correction.Name="WessH_GammaCalibration"
+    correction.Enabled=false
+    correction.Parent=Lighting
 end
-GammaCorrection.Enabled=false
-local calibration={enabled=false,gamma=2.0,saturation=0.08,contrast=0.02,brightness=0,base=nil,expected=nil,connection=nil}
-
+correction.Enabled=false
+local white=Color3.new(1,1,1)
 local function applyCalibration()
     if not calibration.enabled then return end
-    -- Exposure is multiplicative before tone mapping; avoid additive brightness by default.
-    local exposure=math.clamp(calibration.base+(calibration.gamma-1)*1.25,-5,5)
-    calibration.expected=exposure
-    if Lighting.ExposureCompensation~=exposure then Lighting.ExposureCompensation=exposure end
-    GammaCorrection.Brightness=calibration.brightness
-    GammaCorrection.Contrast=calibration.contrast
-    GammaCorrection.Saturation=calibration.saturation
-    GammaCorrection.TintColor=Color3.new(1,1,1)
+    local alpha=calibration.opacity/100
+    -- Intensidade ampliada; opacity continua sendo o controle mestre do efeito.
+    correction.Contrast=math.clamp(((calibration.contrast-50)/100)*1.8,-1,2.7)*alpha
+    correction.Brightness=(calibration.brightness/100)*0.5*alpha
+    correction.Saturation=math.clamp((calibration.saturation/100-1)*4,-1,8)*alpha
+    local strength=math.min(math.abs(calibration.hue)/30,1)*0.95
+    local tint=Color3.fromHSV((calibration.hue%360)/360,strength,1)
+    correction.TintColor=white:Lerp(tint,alpha)
+    correction.Enabled=alpha>0
 end
-
-local function setGammaEnabled(enabled)
-    enabled=enabled==true
-    if calibration.enabled==enabled then return end
-    if enabled then
-        calibration.base=Lighting.ExposureCompensation
-        calibration.enabled=true
-        applyCalibration()
-        GammaCorrection.Enabled=true
-        -- Follow changes to the map's original exposure; no per-frame polling.
-        calibration.connection=Lighting:GetPropertyChangedSignal("ExposureCompensation"):Connect(function()
-            if not calibration.enabled then return end
-            local current=Lighting.ExposureCompensation
-            if math.abs(current-calibration.expected)>0.0001 then
-                calibration.base=current
-                applyCalibration()
-            end
-        end)
-    else
-        calibration.enabled=false
-        if calibration.connection then calibration.connection:Disconnect(); calibration.connection=nil end
-        GammaCorrection.Enabled=false
-        if calibration.base~=nil then Lighting.ExposureCompensation=calibration.base end
-        calibration.base=nil
-        calibration.expected=nil
-    end
+local function setCalibrationEnabled(enabled)
+    calibration.enabled=enabled==true
+    if calibration.enabled then applyCalibration() else correction.Enabled=false end
 end
-
-local function adjust(field,value,default,minimum,maximum)
+local function adjust(field,value,minimum,maximum)
     local n=tonumber(value)
-    if not n or n~=n then n=default end
-    calibration[field]=math.clamp(n,minimum,maximum)
+    if not n or n~=n then n=defaults[field] end
+    calibration[field]=math.floor(math.clamp(n,minimum,maximum)+0.5)
     applyCalibration()
 end
 local function resetCalibration()
-    calibration.gamma=1
-    calibration.saturation=0
-    calibration.contrast=0
-    calibration.brightness=0
-    State.Values["2:Ajustar gama"]=1
-    State.Values["2:Saturacao"]=0
-    State.Values["2:Contraste"]=0
-    State.Values["2:Brilho"]=0
+    for field,value in pairs(defaults) do calibration[field]=value end
+    State.Values["2:Contrast"]=defaults.contrast
+    State.Values["2:Brightness"]=defaults.brightness
+    State.Values["2:Saturation"]=defaults.saturation
+    State.Values["2:Hue Filter"]=defaults.hue
+    State.Values["2:Filter Opacity"]=defaults.opacity
     applyCalibration()
+    if State.SyncControls then State.SyncControls() end
 end
 screenGui.Destroying:Connect(function()
-    setGammaEnabled(false)
-    if GammaCorrection.Parent then GammaCorrection:Destroy() end
+    setCalibrationEnabled(false)
+    if correction.Parent then correction:Destroy() end
 end)
 
 addPage(2, {
-    {type="label", title="CALIBRACAO DE VIDEO"},
-    {type="toggle", title="Gama ativada", description="Ativa a calibracao aproximada. Inicia desligada.", isOn=false, callback=setGammaEnabled},
-    {type="slider", title="Ajustar gama", description="Exposicao equivalente; 1.00 neutro, 2.00 maximo aproximado.", defaultValue=2.0,minValue=0.5,maxValue=2.0,isFloating=true,callback=function(v) adjust("gamma",v,2.0,0.5,2.0) end},
-    {type="slider", title="Saturacao", description="Intensidade das cores, sem mudar o matiz.", defaultValue=0.08,minValue=-0.5,maxValue=0.5,isFloating=true,callback=function(v) adjust("saturation",v,0.08,-0.5,0.5) end},
-    {type="slider", title="Contraste", description="Separacao entre tons claros e escuros.", defaultValue=0.02,minValue=-0.3,maxValue=0.3,isFloating=true,callback=function(v) adjust("contrast",v,0.02,-0.3,0.3) end},
-    {type="slider", title="Brilho", description="Ajuste aditivo; mantenha em zero para preservar os pretos.", defaultValue=0,minValue=-0.15,maxValue=0.15,isFloating=true,callback=function(v) adjust("brightness",v,0,-0.15,0.15) end},
-    {type="invoke", title="Resetar gama", description="Restaura a calibracao neutra sem alterar o toggle.", callback=resetCalibration},
+    {type="label", title="COLOR CALIBRATOR"},
+    {type="toggle", id="Gama ativada", title="Enable Calibrator", description="Ativa o filtro de cores. Inicia desligado.", isOn=false, callback=setCalibrationEnabled},
+    {type="slider", title="Contrast", defaultValue=88,minValue=0,maxValue=200,callback=function(v) adjust("contrast",v,0,200) end},
+    {type="slider", title="Brightness", defaultValue=100,minValue=-100,maxValue=100,callback=function(v) adjust("brightness",v,-100,100) end},
+    {type="slider", title="Saturation", defaultValue=123,minValue=0,maxValue=300,callback=function(v) adjust("saturation",v,0,300) end},
+    {type="slider", title="Hue Filter", description="Tonalizacao aproximada (0 = neutro).", defaultValue=0,minValue=-180,maxValue=180,callback=function(v) adjust("hue",v,-180,180) end},
+    {type="slider", title="Filter Opacity", defaultValue=100,minValue=0,maxValue=100,callback=function(v) adjust("opacity",v,0,100) end},
+    {type="invoke", title="Reset Calibrator", description="Restaura os valores padrao, sem alterar o estado do toggle.", callback=resetCalibration},
     {type="separator"},
     {type="toggle", title="Status HUD", description="Mostra GameStatus e HP local.", callback=function(v) statusLabel.Visible=v; if v then updateStatusHUD() end end},
     {type="toggle", title="Sound Booster", description="Aumenta o volume local dos sons; restaura ao desligar.", callback=function(v) FeatureState.SoundBoost=v; applySoundBoost(v) end},
-    {type="toggle", title="Black Remover", description="Remove o efeito de neblina preta local.", callback=function(v) setBlackFog(not v) end},
-    {type="toggle", title="Black Fog Gamma", description="Aplica iluminação escura local; restaura ao desligar.", callback=setBlackFog},
     {type="toggle", title="Global Shadows", description="Alterna sombras locais.", isOn=true,callback=function(v) FeatureState.Shadows=v; Lighting.GlobalShadows=v end},
 })
 end
@@ -4685,7 +4843,11 @@ local function loadConfig(name, defaults)
                 defs[key]=d
             end
         end
-        for key,value in pairs(cfg.ui or {}) do
+        local savedUI=table.clone(cfg.ui or {})
+        for _,key in ipairs({"2:Contrast","2:Brightness","2:Saturation","2:Hue Filter","2:Filter Opacity","15:Blackfog Density"}) do
+            if savedUI[key]==nil and defs[key] then savedUI[key]=defs[key].defaultValue end
+        end
+        for key,value in pairs(savedUI) do
             local d=defs[key]
             if d and (d.type=="toggle" or d.type=="slider" or d.type=="textfield" or d.type=="colorpicker") then
                 local v=value
@@ -5160,11 +5322,12 @@ do
         layer.ClipsDescendants=true
         layer.ZIndex=3
         layer.Parent=screenGui
-        local nextUpdate = 0
-        connection=RunService.RenderStepped:Connect(function()
-            local now=os.clock()
-            if now < nextUpdate then return end
-            nextUpdate=now+1/30
+        local interval = 1/60
+        local elapsed = interval
+        connection=RunService.RenderStepped:Connect(function(dt)
+            elapsed = elapsed + dt
+            if elapsed + 1e-6 < interval then return end
+            elapsed = math.max(0, elapsed - math.floor((elapsed + 1e-6)/interval)*interval)
             local ok,err=pcall(render)
             if not ok then stop(); warn("[WessH V3] "..tostring(err)) end
         end)
@@ -5231,16 +5394,16 @@ do
     addPage(6,take(6,function(d) return not progress(d) and d.title~="Passos + Som do Pulo" end))
     addPage(23,take(15,titles("Antilag","Remove Bushes","FPS Cap Value","Set FPS Cap")))
     addPage(24,append(take(15,titles("Thirdp","FOV","Reset FOV","Shift Lock PC","Shift Lock Mobile")),old[3]))
-    addPage(25,append(take(15,titles("Nofog","Blackfog","Nolight")),take(2,titles("Black Remover","Black Fog Gamma","Global Shadows"))))
+    addPage(25,append(take(15,titles("Nofog","Blackfog","Blackfog Density","Nolight")),take(2,titles("Global Shadows"))))
     addPage(26,append(take(6,titles("Passos + Som do Pulo")),take(2,titles("Sound Booster"))))
     addPage(27,take(1,function(d) return d.type~="page" end))
-    addPage(2,take(2,titles("Gama ativada","Ajustar gama","Saturacao","Contraste","Brilho","Resetar gama")))
+    addPage(2,take(2,titles("Enable Calibrator","Contrast","Brightness","Saturation","Hue Filter","Filter Opacity","Reset Calibrator")))
     addPage(28,append(take(15,titles("TP")),old[4]))
     addPage(29,append(take(2,titles("Status HUD")),old[5]))
     addPage(1,{
         label("GAME"),nav("ESP Players",10,"eye"),nav("ESP Objects",20,"box"),nav("Timers",6,"timer"),nav("Progress",22,"chart"),nav("Danger Settings",7,"settings"),nav("Rope Settings",8,"settings"),
         {type="separator"},label("ADVANCED"),nav("Performance",23,"chart"),nav("Camera",24,"camera"),nav("Movement / TP",28,"settings"),nav("Lighting",25,"light"),nav("Audio",26,"audio"),nav("Visual",16,"eye"),nav("HUD / Crosshair",29,"monitor"),
-        {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Display Calibration",2,"monitor"),nav("Profiles",14,"folder"),
+        {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Color Calibrator",2,"monitor"),nav("Profiles",14,"folder"),
     })
         -- Validate every navigation destination before rendering.
         for n, page in pairs(State.Pages) do
@@ -5412,16 +5575,18 @@ local function buildNeverloseBridge()
                     if not controls[key] then table.insert(entries,{def=d,key=key}) end
                 end
             end
-            if #entries>0 then height+=35 end
+            if #entries>0 and number~=2 then height+=35 end
             if number==27 then height+=35 end
-            local groupTitle=({[11]="Player ESP",[19]="Door ESP"})[number] or title
+            local groupTitle=({[2]="Color Calibrator",[11]="Player ESP",[19]="Door ESP"})[number] or title
             local group=sub:AddGroup(groupTitle,nil,side,math.max(110,height))
             for i,d in ipairs(page.items) do makeControl(group,number,i,d) end
             if #entries>0 then
                 table.insert(sectionResets,entries)
-                group:AddButton({Name="Resetar customizacoes",Callback=function()
-                    restoreCustomizations(entries,"Customizacoes deste painel restauradas.")
-                end})
+                if number~=2 then
+                    group:AddButton({Name="Resetar customizacoes",Callback=function()
+                        restoreCustomizations(entries,"Customizacoes deste painel restauradas.")
+                    end})
+                end
             end
             if number==27 then
                 group:AddButton({Name="Resetar todas as customizacoes",Callback=restoreAllCustomizations})
