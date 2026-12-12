@@ -2351,23 +2351,29 @@ local function refreshMapESP(kind, enabled)
                 highlight.Parent = Workspace
                 MapHighlights[object] = highlight
             end
-            highlight.Adornee = object
+            if highlight.Adornee~=object then highlight.Adornee=object end
             local screen = kind == "PC" and object:FindFirstChild("Screen")
             if screen and screen:IsA("BasePart") then
-                highlight.FillColor = screen.BrickColor.Color
+                local screenColor=screen.BrickColor.Color
+                if highlight.FillColor~=screenColor then highlight.FillColor=screenColor end
                 if not round.NativeConnections[object] then
                     round.NativeConnections[object] = screen:GetPropertyChangedSignal("BrickColor"):Connect(function()
                         local h = MapHighlights[object]
-                        if h and h.Parent and screen.Parent then h.FillColor = screen.BrickColor.Color end
+                        if h and h.Parent and screen.Parent then
+                            local color=screen.BrickColor.Color
+                            if h.FillColor~=color then h.FillColor=color end
+                        end
                     end)
                 end
             else
-                highlight.FillColor = colors[kind]
+                if highlight.FillColor~=colors[kind] then highlight.FillColor=colors[kind] end
             end
-            highlight.OutlineColor = outlines[kind] or Color3.new(1, 1, 1)
-            highlight.FillTransparency = fillTransparency[kind] or 0.55
-            highlight.OutlineTransparency = outlineTransparency[kind] or 0
-            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            local outline=outlines[kind] or Color3.new(1,1,1)
+            local fillAlpha,outlineAlpha=fillTransparency[kind] or 0.55,outlineTransparency[kind] or 0
+            if highlight.OutlineColor~=outline then highlight.OutlineColor=outline end
+            if highlight.FillTransparency~=fillAlpha then highlight.FillTransparency=fillAlpha end
+            if highlight.OutlineTransparency~=outlineAlpha then highlight.OutlineTransparency=outlineAlpha end
+            if highlight.DepthMode~=Enum.HighlightDepthMode.AlwaysOnTop then highlight.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop end
             if kind == "Door" then
                 local trigger = object:FindFirstChild("DoorTrigger")
                 local sign = trigger and trigger:FindFirstChild("ActionSign")
@@ -4013,104 +4019,177 @@ do
     screenGui.Destroying:Connect(function() bloomConnection:Disconnect(); bloom:Destroy() end)
 end
 
--- Project the full oriented leaf volume and draw only its outer convex silhouette.
+-- Door silhouettes: reuse the rigid leaf geometry; project only eight corners.
 do
+    local cache=setmetatable({}, {__mode="k"})
+    local pts,hull={},{}
     local function cross(a,b,c)
         return (b.X-a.X)*(c.Y-a.Y)-(b.Y-a.Y)*(c.X-a.X)
     end
-    local nextUpdate=0
-    local doorRender=RunService.RenderStepped:Connect(function()
-        if not FeatureState.DoorESP then return end
-        local now=os.clock()
-        if now<nextUpdate then return end
-        nextUpdate=now+1/60
-        local camera = Workspace.CurrentCamera
+    local function sortPoint(a,b) return a.X<b.X or (a.X==b.X and a.Y<b.Y) end
+    local function geometry(record,group)
+        local c=cache[record]
+        local revision=State.ObjectRound.DoorObjects
+        if not c or c.group~=group or c.revision~=revision then
+            c={group=group,revision=revision,boards={},edges={},corners={}}
+            for _,board in ipairs(group:GetChildren()) do
+                if board:IsA("BasePart") and board.Name=="DoorBoard" then
+                    c.boards[#c.boards+1]={part=board}
+                end
+            end
+            for i=1,8 do c.edges[i]=record:FindFirstChild("Edge"..i) end
+            c.fill=record:FindFirstChild("DoorVolumeFill")
+            cache[record]=c
+        end
+        local first=c.boards[1]
+        local anchor=first and first.part
+        if not anchor or anchor.Parent~=group then return c end
+        local cf=anchor.CFrame
+        local dirty=not c.lo
+        for _,entry in ipairs(c.boards) do
+            local board=entry.part
+            if board.Parent~=group then
+                cache[record]=nil
+                return c
+            end
+            local size=board.Size
+            local rel=board==anchor and CFrame.new() or cf:ToObjectSpace(board.CFrame)
+            local old=entry.rel
+            if not old or entry.size~=size or
+                (old.Position-rel.Position).Magnitude>0.0001 or
+                (old.RightVector-rel.RightVector).Magnitude>0.0001 or
+                (old.UpVector-rel.UpVector).Magnitude>0.0001 then
+                dirty=true
+            end
+            entry.currentRel=rel
+            entry.currentSize=size
+        end
+        if dirty then
+            local lo,hi
+            for _,entry in ipairs(c.boards) do
+                entry.rel,entry.size=entry.currentRel,entry.currentSize
+                local half=entry.size*0.5
+                for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+                    local p=entry.rel:PointToWorldSpace(Vector3.new(x*half.X,y*half.Y,z*half.Z))
+                    lo=lo and Vector3.new(math.min(lo.X,p.X),math.min(lo.Y,p.Y),math.min(lo.Z,p.Z)) or p
+                    hi=hi and Vector3.new(math.max(hi.X,p.X),math.max(hi.Y,p.Y),math.max(hi.Z,p.Z)) or p
+                end end end
+            end
+            c.lo,c.hi=lo,hi
+            c.center=CFrame.new((lo+hi)*0.5)
+            c.size=hi-lo
+            table.clear(c.corners)
+            for _,x in ipairs({lo.X,hi.X}) do for _,y in ipairs({lo.Y,hi.Y}) do for _,z in ipairs({lo.Z,hi.Z}) do
+                c.corners[#c.corners+1]=Vector3.new(x,y,z)
+            end end end
+        end
+        return c,anchor,cf,dirty
+    end
+    local interval,elapsed=1/120,1/120
+    local doorRender=RunService.RenderStepped:Connect(function(dt)
+        if not FeatureState.DoorESP then elapsed=interval; return end
+        elapsed=elapsed+dt
+        if elapsed+1e-6<interval then return end
+        elapsed=math.max(0,elapsed-math.floor((elapsed+1e-6)/interval)*interval)
+        local camera=Workspace.CurrentCamera
         if not camera then return end
-        for object, visual in pairs(MapHighlights) do
-            if visual:GetAttribute("WessHKind") == "Door" then
-                local trigger = object:FindFirstChild("DoorTrigger")
-                local sign = trigger and trigger:FindFirstChild("ActionSign")
-                local opened = sign and sign:IsA("ValueBase") and sign.Value == 11
-                for _, record in ipairs(visual:GetChildren()) do
-                    local ref = record:FindFirstChild("Leaf")
-                    local group = ref and ref.Value
-                    local cf, lo, hi, anchor
+        local cameraCF,viewport,fov=camera.CFrame,camera.ViewportSize,camera.FieldOfView
+        for object,visual in pairs(MapHighlights) do
+            if visual:GetAttribute("WessHKind")=="Door" then
+                local trigger=object:FindFirstChild("DoorTrigger")
+                local sign=trigger and trigger:FindFirstChild("ActionSign")
+                local opened=sign and sign:IsA("ValueBase") and sign.Value==11
+                local outline=opened and ESPConfig.DoorOpenOutline or ESPConfig.DoorOutline
+                local fillColor=opened and ESPConfig.DoorOpenFill or ESPConfig.DoorFill
+                local alpha,fillAlpha=ESPConfig.DoorOutlineTransparency,ESPConfig.DoorFillTransparency
+                for _,record in ipairs(visual:GetChildren()) do
+                    local ref=record:FindFirstChild("Leaf")
+                    local group=ref and ref.Value
                     if group then
-                        for _, board in ipairs(group:GetChildren()) do
-                            if board:IsA("BasePart") and board.Name == "DoorBoard" then
-                                if not cf then cf = board.CFrame; anchor = board end
-                                for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
-                                    local p = cf:PointToObjectSpace(board.CFrame:PointToWorldSpace(Vector3.new(x*board.Size.X/2,y*board.Size.Y/2,z*board.Size.Z/2)))
-                                    lo = lo and Vector3.new(math.min(lo.X,p.X),math.min(lo.Y,p.Y),math.min(lo.Z,p.Z)) or p
-                                    hi = hi and Vector3.new(math.max(hi.X,p.X),math.max(hi.Y,p.Y),math.max(hi.Z,p.Z)) or p
-                                end end end
+                        local c,anchor,cf,dirty=geometry(record,group)
+                        if dirty or c.lastCamera~=camera or c.lastCameraCF~=cameraCF or c.lastViewport~=viewport or c.lastFov~=fov or c.lastCF~=cf or c.lastOutline~=outline or c.lastFillColor~=fillColor or c.lastAlpha~=alpha or c.lastFillAlpha~=fillAlpha then
+                            c.lastCamera,c.lastCameraCF,c.lastViewport,c.lastFov=camera,cameraCF,viewport,fov
+                            c.lastCF,c.lastOutline,c.lastFillColor,c.lastAlpha,c.lastFillAlpha=cf,outline,fillColor,alpha,fillAlpha
+                            table.clear(pts); table.clear(hull)
+                            if cf and (alpha<1 or fillAlpha<1) then
+                                for _,corner in ipairs(c.corners) do
+                                    local p=camera:WorldToViewportPoint(cf:PointToWorldSpace(corner))
+                                    if p.Z>0.05 then pts[#pts+1]=Vector2.new(p.X,p.Y) end
+                                end
+                            end
+                            if #pts==8 then
+                                table.sort(pts,sortPoint)
+                                for _,p in ipairs(pts) do
+                                    while #hull>=2 and cross(hull[#hull-1],hull[#hull],p)<=0 do hull[#hull]=nil end
+                                    hull[#hull+1]=p
+                                end
+                                local lower=#hull
+                                for i=#pts-1,1,-1 do
+                                    local p=pts[i]
+                                    while #hull>lower and cross(hull[#hull-1],hull[#hull],p)<=0 do hull[#hull]=nil end
+                                    hull[#hull+1]=p
+                                end
+                                hull[#hull]=nil
+                            end
+                            local fill=c.fill
+                            if fill then
+                                local show=anchor~=nil and #hull>=3 and fillAlpha<1
+                                if show then
+                                    if fill.Adornee~=anchor then fill.Adornee=anchor end
+                                    if fill.CFrame~=c.center then fill.CFrame=c.center end
+                                    if fill.Size~=c.size then fill.Size=c.size end
+                                    if fill.Color3~=fillColor then fill.Color3=fillColor end
+                                    if fill.Transparency~=fillAlpha then fill.Transparency=fillAlpha end
+                                end
+                                if fill.Visible~=show then fill.Visible=show end
+                            end
+                            for i=1,8 do
+                                local line=c.edges[i]
+                                if line then
+                                    if alpha<1 and #hull>=3 and i<=#hull then
+                                        local a,b=hull[i],hull[i%#hull+1]
+                                        local d=b-a
+                                        local pos=UDim2.fromOffset((a.X+b.X)*0.5,(a.Y+b.Y)*0.5)
+                                        local size=UDim2.fromOffset(math.max(1,d.Magnitude)+0.8,1.5)
+                                        local rot=math.deg(math.atan2(d.Y,d.X))
+                                        if line.Position~=pos then line.Position=pos end
+                                        if line.Size~=size then line.Size=size end
+                                        if line.Rotation~=rot then line.Rotation=rot end
+                                        if line.BackgroundColor3~=outline then line.BackgroundColor3=outline end
+                                        if line.BackgroundTransparency~=alpha then line.BackgroundTransparency=alpha end
+                                        if not line.Visible then line.Visible=true end
+                                    elseif line.Visible then line.Visible=false end
+                                end
                             end
                         end
-                    end
-                    local pts = {}
-                    if cf then
-                        for _, x in ipairs({lo.X,hi.X}) do for _, y in ipairs({lo.Y,hi.Y}) do for _, z in ipairs({lo.Z,hi.Z}) do
-                            local p = camera:WorldToViewportPoint(cf:PointToWorldSpace(Vector3.new(x,y,z)))
-                            if p.Z > 0.05 then pts[#pts+1] = Vector2.new(p.X,p.Y) end
-                        end end end
-                    end
-                    local hull = {}
-                    if #pts == 8 then
-                        table.sort(pts,function(a,b) return a.X < b.X or (a.X == b.X and a.Y < b.Y) end)
-                        for _, p in ipairs(pts) do
-                            while #hull >= 2 and cross(hull[#hull-1],hull[#hull],p) <= 0 do table.remove(hull) end
-                            hull[#hull+1] = p
+                    else
+                        local c=cache[record]
+                        if c then
+                            for _,line in pairs(c.edges) do if line.Visible then line.Visible=false end end
+                            if c.fill and c.fill.Visible then c.fill.Visible=false end
                         end
-                        local lower = #hull
-                        for i = #pts-1,1,-1 do
-                            local p = pts[i]
-                            while #hull > lower and cross(hull[#hull-1],hull[#hull],p) <= 0 do table.remove(hull) end
-                            hull[#hull+1] = p
-                        end
-                        table.remove(hull)
-                    end
-                    local fill = record:FindFirstChild("DoorVolumeFill")
-                    if fill then
-                        fill.Visible = false
-                        if anchor and lo and hi and #hull >= 3 and ESPConfig.DoorFillTransparency < 1 then
-                            fill.Adornee = anchor
-                            fill.CFrame = CFrame.new((lo + hi) / 2)
-                            fill.Size = hi - lo
-                            fill.Color3 = opened and ESPConfig.DoorOpenFill or ESPConfig.DoorFill
-                            fill.Transparency = ESPConfig.DoorFillTransparency
-                            fill.Visible = true
-                        end
-                    end
-                    for i = 1,8 do
-                        local line = record:FindFirstChild("Edge"..i)
-                        if line then
-                            if #hull >= 3 and i <= #hull then
-                                setLine(line,hull[i],hull[i % #hull + 1],opened and ESPConfig.DoorOpenOutline or ESPConfig.DoorOutline,1.5)
-                                -- Slight overlap closes gaps at the polygon corners.
-                                line.Size = UDim2.fromOffset(line.Size.X.Offset + 0.8, 1.5)
-                                line.BackgroundTransparency = ESPConfig.DoorOutlineTransparency
-                            else line.Visible = false end
-                        end
+                        cache[record]=nil
                     end
                 end
             end
         end
     end)
-    screenGui.Destroying:Connect(function() doorRender:Disconnect() end)
+    screenGui.Destroying:Connect(function() doorRender:Disconnect(); table.clear(cache) end)
 end
 
 -- Native highlight properties do not need to be rewritten at display FPS.
 do
-local nextUpdate=0
+local nativeElapsed,overlayElapsed=1/30,1/120
 local overlaysWereActive=false
-local renderConnection=RunService.RenderStepped:Connect(function()
-    local now=os.clock()
-    if now<nextUpdate then return end
-    nextUpdate=now+1/30
-    if FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP then
+local renderConnection=RunService.RenderStepped:Connect(function(dt)
+    overlayElapsed=overlayElapsed+dt
+    nativeElapsed=nativeElapsed+dt
+    local drawDue=overlayElapsed+1e-6>=1/120
+    if drawDue then overlayElapsed=math.max(0,overlayElapsed-math.floor((overlayElapsed+1e-6)*120)/120) end
+    if drawDue and (FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP) then
         overlaysWereActive=true
         renderPlayerOverlays()
-    elseif overlaysWereActive then
+    elseif overlaysWereActive and not (FeatureState.Tracers or FeatureState.BoxESP or FeatureState.SkeletonESP) then
         overlaysWereActive=false
         -- Continua limpando os desenhos no mesmo frame em que o último ESP é desligado.
         for _, record in pairs(ESPDrawings) do hideRecord(record) end
@@ -4119,7 +4198,9 @@ local renderConnection=RunService.RenderStepped:Connect(function()
             BoxHighlights[plr] = nil
         end
     end
-    if FeatureState.Crosshair then crosshairGui.Visible = true else crosshairGui.Visible = false end
+    if crosshairGui.Visible~=FeatureState.Crosshair then crosshairGui.Visible=FeatureState.Crosshair end
+    if nativeElapsed+1e-6<1/30 then return end
+    nativeElapsed=math.max(0,nativeElapsed-math.floor((nativeElapsed+1e-6)*30)/30)
     if FeatureState.PlayerESP then
         for _, plr in ipairs(Players:GetPlayers()) do
             -- A função reutiliza o destaque e atualiza a cor no mesmo frame.
@@ -5172,9 +5253,10 @@ do
     local pool = {}
     local used = 0
     local function cross(a,b) return a.X*b.Y-a.Y*b.X end
-    local function hull(points)
-        table.sort(points,function(a,b) return a.X<b.X or (a.X==b.X and a.Y<b.Y) end)
-        local h = {}
+    local function sortPoint(a,b) return a.X<b.X or (a.X==b.X and a.Y<b.Y) end
+    local function hull(points,h)
+        table.sort(points,sortPoint)
+        table.clear(h)
         for _,p in ipairs(points) do
             while #h>=2 and cross(h[#h]-h[#h-1],p-h[#h])<=0 do table.remove(h) end
             h[#h+1]=p
@@ -5188,14 +5270,31 @@ do
         table.remove(h)
         return h
     end
+    local partCache=setmetatable({}, {__mode="k"})
     local function polygon(part,camera)
-        local points={}
-        for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
-            local p=camera:WorldToViewportPoint(part.CFrame:PointToWorldSpace(part.Size*Vector3.new(x,y,z)*0.5))
+        local c=partCache[part]
+        if not c then c={points={},hull={},corners={}}; partCache[part]=c end
+        local size,cf=part.Size,part.CFrame
+        if c.size~=size then
+            c.size=size
+            table.clear(c.corners)
+            local half=size*0.5
+            for x=-1,1,2 do for y=-1,1,2 do for z=-1,1,2 do
+                c.corners[#c.corners+1]=Vector3.new(x*half.X,y*half.Y,z*half.Z)
+            end end end
+        end
+        local points=c.points
+        local minX,minY,maxX,maxY=math.huge,math.huge,-math.huge,-math.huge
+        for i,corner in ipairs(c.corners) do
+            local p=camera:WorldToViewportPoint(cf:PointToWorldSpace(corner))
             if p.Z<=0.05 then return nil end
-            points[#points+1]=Vector2.new(p.X,p.Y)
-        end end end
-        return hull(points)
+            points[i]=Vector2.new(p.X,p.Y)
+            minX,minY=math.min(minX,p.X),math.min(minY,p.Y)
+            maxX,maxY=math.max(maxX,p.X),math.max(maxY,p.Y)
+        end
+        local h=hull(points,c.hull)
+        h.minX,h.minY,h.maxX,h.maxY=minX,minY,maxX,maxY
+        return h
     end
     -- Clip a segment against the interior of a convex polygon.
     local function covered(a,b,poly)
@@ -5227,9 +5326,12 @@ do
             pool[used]=f
         end
         local m=(a+b)*0.5
-        f.Position=UDim2.fromOffset(m.X,m.Y)
-        f.Size=UDim2.fromOffset(length+(objectLine and 0.8 or 0),1.7)
-        f.Rotation=math.deg(math.atan2(d.Y,d.X))
+        local pos=UDim2.fromOffset(m.X,m.Y)
+        local size=UDim2.fromOffset(length+(objectLine and 0.8 or 0),1.7)
+        local rot=math.deg(math.atan2(d.Y,d.X))
+        if f.Position~=pos then f.Position=pos end
+        if f.Size~=size then f.Size=size end
+        if f.Rotation~=rot then f.Rotation=rot end
         if f.BackgroundColor3~=color then f.BackgroundColor3=color end
         if f.BackgroundTransparency~=alpha then f.BackgroundTransparency=alpha end
         if not f.Visible then f.Visible=true end
@@ -5248,11 +5350,13 @@ do
         for i,poly in ipairs(polys) do
             for j,a in ipairs(poly) do
                 local b=poly[j%#poly+1]
+                local minX,maxX=math.min(a.X,b.X),math.max(a.X,b.X)
+                local minY,maxY=math.min(a.Y,b.Y),math.max(a.Y,b.Y)
                 local intervals, scratch=intervalsA,intervalsB
                 local n=2
                 intervals[1],intervals[2]=0,1
                 for k,other in ipairs(polys) do
-                    if k~=i then
+                    if k~=i and maxX>=other.minX and minX<=other.maxX and maxY>=other.minY and minY<=other.maxY then
                         local lo,hi=covered(a,b,other)
                         if lo then
                             local m=0
@@ -5276,6 +5380,7 @@ do
         end
     end
     local playerEnabled = false
+    local polys={}
     local function render()
         used=0
         local camera=Workspace.CurrentCamera
@@ -5287,7 +5392,7 @@ do
                     local color=ESPConfig["V3"..role.."Outline"]
                     local alpha=ESPConfig["V3"..role.."OutlineTransparency"]
                     if alpha<1 then
-                        local polys={}
+                        table.clear(polys)
                         for _,part in ipairs(char:GetChildren()) do
                             if part:IsA("BasePart") and part.Name~="HumanoidRootPart" and part.Transparency<1 then
                                 local poly=polygon(part,camera)
@@ -5322,7 +5427,7 @@ do
         layer.ClipsDescendants=true
         layer.ZIndex=3
         layer.Parent=screenGui
-        local interval = 1/60
+        local interval = 1/120
         local elapsed = interval
         connection=RunService.RenderStepped:Connect(function(dt)
             elapsed = elapsed + dt
