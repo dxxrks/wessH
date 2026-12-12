@@ -910,7 +910,10 @@ function Library:CreateWindow(cfg)
             Window.CurrentTab = Tab
             Tween(btn, .3, { BackgroundTransparency = 0.5 })
             layoutSubs()
-            if Tab.Current then Tab.Current.Page.Visible = true elseif Tab.Subtabs[1] then Tab.Subtabs[1]:Select() end
+            if Tab.Current then
+                if Tab.Current.EnsureContent then Tab.Current:EnsureContent() end
+                Tab.Current.Page.Visible = true
+            elseif Tab.Subtabs[1] then Tab.Subtabs[1]:Select() end
             animatePage()
         end
         btn.Activated:Connect(function() Tab:Select() end)
@@ -935,6 +938,10 @@ function Library:CreateWindow(cfg)
             Sub.Button, Sub.Page = sb, page
 
             function Sub:Select()
+                if Tab.Current==Sub and page.Visible then
+                    if Sub.EnsureContent then Sub:EnsureContent() end
+                    return
+                end
                 pointer:StopDrag(); pointer:ClosePopup(true)
                 for _, s in ipairs(Tab.Subtabs) do
                     s.Page.Visible = false
@@ -942,6 +949,7 @@ function Library:CreateWindow(cfg)
                     s.Button.TextColor3 = Theme.TextDisabled
                 end
                 Tab.Current = Sub
+                if Sub.EnsureContent then Sub:EnsureContent() end
                 page.Visible = true
                 Tween(sb, .3, { BackgroundTransparency = 0.2 })
                 sb.TextColor3 = Theme.Text
@@ -1502,6 +1510,30 @@ local function registerInnerRgb(object, property)
     table.insert(rgbInnerLines, {object = object, property = property or "Color"})
     return object
 end
+-- Scoped connection ownership, inspired by FTFX ConnectionManager.
+State.Resources = {Scopes={}, Closed=false}
+function State.Resources:Remove(scope, key)
+    local bucket=self.Scopes[scope]
+    local conn=bucket and bucket[key]
+    if conn then bucket[key]=nil; conn:Disconnect() end
+end
+function State.Resources:Set(scope, key, conn)
+    self:Remove(scope,key)
+    if self.Closed then conn:Disconnect(); return end
+    local bucket=self.Scopes[scope]
+    if not bucket then bucket={}; self.Scopes[scope]=bucket end
+    bucket[key]=conn
+end
+function State.Resources:Clear(scope)
+    local bucket=self.Scopes[scope]
+    self.Scopes[scope]=nil
+    if bucket then for _,conn in pairs(bucket) do conn:Disconnect() end end
+end
+function State.Resources:Close()
+    self.Closed=true
+    for scope in pairs(self.Scopes) do self:Clear(scope) end
+end
+screenGui.Destroying:Connect(function() State.Resources:Close() end)
 local function addPage(number, items) State.Pages[number] = {items = items} end
 local function loadPage(number, syncOnly)
     if State.SyncControls then State.SyncControls() end
@@ -3288,6 +3320,10 @@ local function updateProgressBillboard(object, kind, data)
     local enabled = (kind == "computer" and TimerSettings.PC)
         or (kind == "exit" and TimerSettings.Exit)
         or (kind == "door" and TimerSettings.Door)
+    if not enabled then
+        if gui.Enabled then gui.Enabled=false end
+        return
+    end
     local adornee = getAdornee(object)
     if not adornee or not adornee:IsDescendantOf(Workspace) then
         gui.Enabled = false
@@ -3826,6 +3862,7 @@ local function startHeadstart()
     end)
 end
 
+-- Same 100ms progress cadence as FTFX; ownership is tied to active options.
 local function setTimerOption(option,value)
     TimerSettings[option]=value
     if option == "Getup" then GetupTimerSettings.Enabled = value end
@@ -3850,34 +3887,76 @@ local function setTimerOption(option,value)
     elseif option=="Walkspeed" and not value then
         for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
     elseif option=="Headstart" and not value then stopHeadstart() end
+    if State.RefreshTimerResources then State.RefreshTimerResources() end
 end
 
--- Loop único para atualizar todos os indicadores e evitar múltiplas conexões concorrentes.
-task.spawn(function()
-    while overlay.Parent do
-        local now=os.clock()
-        if (TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door) and now-ProgressScanAt>=3 then
-            ProgressScanAt=now; pcall(scanProgressObjects)
-        end
-        if now-ProgressUpdateAt>=0.10 then
-            ProgressUpdateAt=now
-            if TimerSettings.PC or TimerSettings.Exit or TimerSettings.Door then
-                pcall(updateProgressTrackers)
-                if TimerSettings.PC then pcall(maintainProgressBillboards) end
-            end
-            if TimerSettings.Health then pcall(updateHealthTimers) end
-            if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
-            if TimerSettings.Runner or TimerSettings.RunnerAbove then pcall(updateRunnerTimer) end
-            if TimerSettings.Walkspeed then pcall(updateWalkspeedDetector) end
-        end
-        local status=ReplicatedStorage:FindFirstChild("GameStatus")
-        if status and status.Value=="15 SEC HEAD START" then
-            if TimerSettings.Headstart and not HeadstartTriggered then HeadstartTriggered=true; startHeadstart() end
-        else
-            HeadstartTriggered=false
-        end
-        task.wait(0.03)
+-- One active-only scheduler; no timer coroutine waking while all options are off.
+do
+    local resources=State.Resources
+    local running, watching, dirty = false, false, true
+    local mapSeen, nextAudit, elapsed = nil, 0, 0
+    local function progressOn() return TimerSettings.PC or TimerSettings.Door or TimerSettings.Exit end
+    local function anyOn()
+        return progressOn() or TimerSettings.Health or TimerSettings.Getup or TimerSettings.Runner
+            or TimerSettings.RunnerAbove or TimerSettings.Walkspeed or TimerSettings.Headstart
     end
+    local function invalidate(obj)
+        if not (obj:IsA("BasePart") or obj:IsA("Model")) then return end
+        -- A model may arrive before its parts; invalidate for nested geometry as well.
+        local node=obj
+        while node and node~=Workspace do
+            local n=node.Name:lower()
+            if n=="singledoor" or n=="doubledoor" or n:find("computertable",1,true) or n:find("exitdoor",1,true) then
+                dirty=true; return
+            end
+            node=node.Parent
+        end
+    end
+    local function update(dt)
+        elapsed+=dt
+        if elapsed<0.10 then return end
+        elapsed=elapsed%0.10
+        local now=os.clock()
+        if progressOn() then
+            local map=getCurrentMap()
+            if map~=mapSeen then mapSeen=map; dirty=true end
+            -- Safety reconciliation catches renamed/reparented objects missed by signals.
+            if dirty or now>=nextAudit then
+                dirty=false; nextAudit=now+15
+                local ok=pcall(scanProgressObjects)
+                if not ok then dirty=true end
+            end
+            pcall(updateProgressTrackers)
+        end
+        if TimerSettings.Health then pcall(updateHealthTimers) end
+        if TimerSettings.Getup and now-GetupUpdateAt>=TimerSettings.UpdateRate then GetupUpdateAt=now; pcall(updateGetupTimers) end
+        if TimerSettings.Runner or TimerSettings.RunnerAbove then pcall(updateRunnerTimer) end
+        if TimerSettings.Walkspeed then pcall(updateWalkspeedDetector) end
+        if TimerSettings.Headstart then
+            local status=ReplicatedStorage:FindFirstChild("GameStatus")
+            if status and status.Value=="15 SEC HEAD START" then
+                if not HeadstartTriggered then HeadstartTriggered=true; startHeadstart() end
+            else HeadstartTriggered=false end
+        else HeadstartTriggered=false end
+    end
+    State.RefreshTimerResources=function()
+        if resources.Closed then return end
+        if progressOn() and not watching then
+            watching=true; dirty=true
+            resources:Set("progressWatch","add",Workspace.DescendantAdded:Connect(invalidate))
+            resources:Set("progressWatch","remove",Workspace.DescendantRemoving:Connect(invalidate))
+        elseif not progressOn() and watching then
+            watching=false; resources:Clear("progressWatch")
+        end
+        if anyOn() and not running then
+            running=true; elapsed=0.10
+            resources:Set("timers","tick",RunService.Heartbeat:Connect(update))
+        elseif not anyOn() and running then
+            running=false; resources:Clear("timers")
+        end
+    end
+    overlay.Destroying:Connect(function()
+        resources:Clear("timers"); resources:Clear("progressWatch")
     stopHeadstart(); clearProgressBillboards()
     for plr in pairs(HealthBillboards) do removeBillboard(HealthBillboards,plr) end
     for plr in pairs(GetupBillboards) do removeBillboard(GetupBillboards,plr) end
@@ -3887,7 +3966,9 @@ task.spawn(function()
     RunnerScreenFrame=nil; RunnerScreenFill=nil; RunnerScreenText=nil; RunnerScreenTrack=nil; RunnerScreenOutline=nil
     for plr in pairs(RunnerBillboards) do removeBillboard(RunnerBillboards,plr) end
     for plr in pairs(WalkspeedBillboards) do removeWalkspeedBillboard(plr) end
-end)
+    end)
+end
+
 
 -- Cleanup e atualizações contínuas.
 -- ESP | Sincronização contínua de jogadores e objetos entre partidas.
@@ -4259,10 +4340,10 @@ local NameVisual = {
     TargetRank = "None",
     TargetIcon = "",
     Originals = {},
-    Connection = nil,
-    LastUpdate = 0,
     Applied = {},
-    UpdateInterval = 0.12,
+    TextCache = {}, DirtyObjects = {}, NamesFrames = {},
+    FrameDirty = true, Scheduled = false, Generation = 0,
+    Character = nil,
 }
 local VisualRanks = {
     VIP = {Icon = "rbxassetid://1188562340"},
@@ -4289,8 +4370,9 @@ local function getVisualTargetData(plr)
 end
 
 local function findPlayerNamesFrame()
-    for _, obj in ipairs(playerGui:GetDescendants()) do
-        if obj.Name == "PlayerNamesFrame" and obj:IsA("GuiObject") then return obj end
+    for obj in pairs(NameVisual.NamesFrames) do
+        if obj.Parent and obj:IsDescendantOf(playerGui) then return obj end
+        NameVisual.NamesFrames[obj]=nil
     end
     return nil
 end
@@ -4320,16 +4402,12 @@ local function restoreNameVisual()
     NameVisual.Applied = {}
 end
 
-local function updateNameVisual()
+local function flushNameVisual()
     if not NameVisual.Enabled then return end
-    local now = os.clock()
-    if now - NameVisual.LastUpdate < NameVisual.UpdateInterval then return end
-    NameVisual.LastUpdate = now
     local namesFrame = findPlayerNamesFrame()
-    for obj in pairs(NameVisual.Originals) do
-        if not obj.Parent then NameVisual.Originals[obj] = nil; NameVisual.Applied[obj] = nil end
-    end
-    if namesFrame then
+    local frameDirty=NameVisual.FrameDirty
+    NameVisual.FrameDirty=false
+    if namesFrame and frameDirty then
     for _, plr in ipairs(Players:GetPlayers()) do
         local newName, newLevel, newIcon = getVisualTargetData(plr)
         if newName then
@@ -4340,16 +4418,16 @@ local function updateNameVisual()
                 local iconLabel = frame:FindFirstChild("IconLabel")
                 if nameLabel and nameLabel:IsA("TextLabel") then
                     saveVisualOriginal(nameLabel, "Text")
-                    nameLabel.Text = newName
+                    if nameLabel.Text~=newName then nameLabel.Text=newName end
                 end
                 if levelLabel and levelLabel:IsA("TextLabel") then
                     saveVisualOriginal(levelLabel, "Text")
-                    levelLabel.Text = tostring(newLevel or "")
+                    local wanted=tostring(newLevel or ""); if levelLabel.Text~=wanted then levelLabel.Text=wanted end
                 end
                 saveVisualOriginal(frame, "LayoutOrder")
                 local numericLevel = tonumber(newLevel)
                 if numericLevel then
-                    frame.LayoutOrder = -numericLevel
+                    if frame.LayoutOrder~=-numericLevel then frame.LayoutOrder=-numericLevel end
                 else
                     local originalFrame = NameVisual.Originals[frame]
                     if originalFrame and originalFrame.LayoutOrder ~= nil then frame.LayoutOrder = originalFrame.LayoutOrder end
@@ -4357,7 +4435,7 @@ local function updateNameVisual()
                 if iconLabel and (iconLabel:IsA("ImageLabel") or iconLabel:IsA("ImageButton")) then
                     saveVisualOriginal(iconLabel, "Image")
                     if newIcon and newIcon ~= "" then
-                        iconLabel.Image = newIcon
+                        if iconLabel.Image~=newIcon then iconLabel.Image=newIcon end
                     else
                         local originalIcon = NameVisual.Originals[iconLabel]
                         if originalIcon and originalIcon.Image ~= nil then iconLabel.Image = originalIcon.Image end
@@ -4407,11 +4485,84 @@ local function updateNameVisual()
             NameVisual.Originals[obj] = nil
         end
     end
-    for _, obj in ipairs(playerGui:GetDescendants()) do updateNameLabel(obj) end
-    local ownCharacter = player.Character
-    if ownCharacter then
-        for _, obj in ipairs(ownCharacter:GetDescendants()) do updateNameLabel(obj) end
+    local dirty=NameVisual.DirtyObjects
+    NameVisual.DirtyObjects={}
+    for obj in pairs(dirty) do
+        if obj.Parent and NameVisual.TextCache[obj] then updateNameLabel(obj) end
     end
+end
+
+local function queueVisual()
+    if not NameVisual.Enabled or NameVisual.Scheduled then return end
+    NameVisual.Scheduled=true
+    local generation=NameVisual.Generation
+    task.defer(function()
+        if generation~=NameVisual.Generation then return end
+        NameVisual.Scheduled=false
+        if NameVisual.Enabled then
+            local ok,err=pcall(flushNameVisual)
+            if not ok then warn("[WessH Visual] "..tostring(err)) end
+        end
+    end)
+end
+local function markVisual(obj)
+    if not NameVisual.Enabled then return end
+    if obj and NameVisual.TextCache[obj] then NameVisual.DirtyObjects[obj]=true end
+    local namesFrame=findPlayerNamesFrame()
+    if obj and namesFrame and obj:IsDescendantOf(namesFrame) then NameVisual.FrameDirty=true end
+    queueVisual()
+end
+local function updateNameVisual()
+    if not NameVisual.Enabled then return end
+    NameVisual.FrameDirty=true
+    for obj in pairs(NameVisual.TextCache) do NameVisual.DirtyObjects[obj]=true end
+    queueVisual()
+end
+local function cacheVisualObject(obj)
+    if not NameVisual.Enabled then return end
+    if obj:IsDescendantOf(screenGui) or obj:IsDescendantOf(overlay) or (State.Window and obj:IsDescendantOf(State.Window.Gui)) then return end
+    if obj.Name=="PlayerNamesFrame" and obj:IsA("GuiObject") then
+        NameVisual.NamesFrames[obj]=true; NameVisual.FrameDirty=true; queueVisual()
+    end
+    local prop
+    if obj:IsA("TextLabel") then prop="Text"
+    elseif obj.Name=="IconLabel" and (obj:IsA("ImageLabel") or obj:IsA("ImageButton")) then prop="Image"
+    elseif obj:IsA("GuiObject") and obj.Name:sub(-11)=="PlayerFrame" then prop="LayoutOrder" end
+    if not prop or NameVisual.TextCache[obj] then return end
+    NameVisual.TextCache[obj]=true
+    State.Resources:Set("visualObjects",obj,obj:GetPropertyChangedSignal(prop):Connect(function() markVisual(obj) end))
+    markVisual(obj)
+end
+local function uncacheVisualObject(obj)
+    local known=NameVisual.NamesFrames[obj] or NameVisual.TextCache[obj]
+    if not known then return end
+    NameVisual.NamesFrames[obj]=nil
+    State.Resources:Remove("visualObjects",obj)
+    NameVisual.TextCache[obj]=nil; NameVisual.DirtyObjects[obj]=nil
+    -- Restore a reused label before dropping its original data.
+    local original=NameVisual.Originals[obj]
+    if original then
+        local applied=NameVisual.Applied[obj]
+        for property,value in pairs(original) do
+            pcall(function()
+                if property~="Text" or not applied or obj.Text==applied.value then obj[property]=value end
+            end)
+        end
+    end
+    NameVisual.Originals[obj]=nil; NameVisual.Applied[obj]=nil
+    NameVisual.FrameDirty=true; queueVisual()
+end
+local function watchVisualCharacter(character)
+    State.Resources:Clear("visualCharacter")
+    local old=NameVisual.Character
+    if old then for obj in pairs(NameVisual.TextCache) do
+        if obj:IsDescendantOf(old) then uncacheVisualObject(obj) end
+    end end
+    NameVisual.Character=character
+    if not character then return end
+    State.Resources:Set("visualCharacter","add",character.DescendantAdded:Connect(cacheVisualObject))
+    State.Resources:Set("visualCharacter","remove",character.DescendantRemoving:Connect(uncacheVisualObject))
+    for _,obj in ipairs(character:GetDescendants()) do cacheVisualObject(obj) end
 end
 
 -- Chat moderno: altera apenas o prefixo da mensagem do jogador local.
@@ -4441,21 +4592,30 @@ local function updateChatVisual()
     chatInstalled=ok
     if not ok then warn("[WessH Chat] "..tostring(err)) end
 end
-screenGui.Destroying:Connect(function() NameVisual.Enabled=false end)
-
 local function setNameVisualEnabled(enabled)
-    NameVisual.Enabled = enabled == true
-    if NameVisual.Connection then NameVisual.Connection:Disconnect(); NameVisual.Connection = nil end
-    if not NameVisual.Enabled then
+    enabled=enabled==true
+    if enabled==NameVisual.Enabled then if enabled then updateNameVisual() end; return end
+    NameVisual.Enabled=enabled
+    NameVisual.Generation+=1; NameVisual.Scheduled=false
+    if not enabled then
+        State.Resources:Clear("visualRoot"); State.Resources:Clear("visualCharacter"); State.Resources:Clear("visualObjects")
         restoreNameVisual()
+        NameVisual.TextCache={}; NameVisual.DirtyObjects={}; NameVisual.NamesFrames={}; NameVisual.Character=nil
         return
     end
     updateChatVisual()
+    local resources=State.Resources
+    resources:Set("visualRoot","add",playerGui.DescendantAdded:Connect(cacheVisualObject))
+    resources:Set("visualRoot","remove",playerGui.DescendantRemoving:Connect(uncacheVisualObject))
+    resources:Set("visualRoot","character",player.CharacterAdded:Connect(watchVisualCharacter))
+    resources:Set("visualRoot","characterRemoving",player.CharacterRemoving:Connect(function() watchVisualCharacter(nil) end))
+    resources:Set("visualRoot","playerAdded",Players.PlayerAdded:Connect(updateNameVisual))
+    resources:Set("visualRoot","playerRemoving",Players.PlayerRemoving:Connect(function() task.defer(updateNameVisual) end))
+    for _,obj in ipairs(playerGui:GetDescendants()) do cacheVisualObject(obj) end
+    watchVisualCharacter(player.Character)
     updateNameVisual()
-    NameVisual.Connection = game:GetService("RunService").Heartbeat:Connect(function()
-        if NameVisual.Enabled then pcall(updateNameVisual) end
-    end)
 end
+screenGui.Destroying:Connect(function() setNameVisualEnabled(false) end)
 
 local function clearTargetVisual()
     NameVisual.TargetName = ""
@@ -4510,7 +4670,7 @@ addPage(1, {
     {type="separator"},
     {type="label", title="PERSONALIZAÇÃO DA UI"},
     {type="textfield", title="Tecla da UI", defaultValue="RightShift", description="Tecla para abrir/fechar a UI (RightShift por padrao).", callback=function(v) local key=Enum.KeyCode.RightShift; for _,k in ipairs(Enum.KeyCode:GetEnumItems()) do if k.Name:upper()==tostring(v):upper() and k~=Enum.KeyCode.Unknown then key=k; break end end; State.Values["1:Tecla da UI"]=key.Name; if State.Window then State.Window:SetToggleKey(key) else Library.ToggleKey=key end end},
-    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v end},
+    {type="toggle", title="RGB da UI", description="Ativa ou desativa a animação RGB das bordas e linhas internas.", isOn=false, callback=function(v) UiRgbEnabled=v; if State.RefreshUiRgb then State.RefreshUiRgb() end end},
     {type="colorpicker", title="Cor da UI", description="Altera a tonalidade dos paineis, destaques, icones, botoes e barras da interface.", defaultColor=Library.Theme.Accent, getColor=function() return Library.Theme.Accent end, callback=function(color) if State.Window then State.Window:SetAccent(color) end end},
     {type="colorpicker", title="Cor da borda da UI", description="Cor fixa usada quando o RGB estiver desativado.", defaultColor=Theme.border, getColor=function() return Theme.border end, callback=function(color) Theme.border=color; if State.ApplyStyle then State.ApplyStyle() end end},
     {type="slider", title="Opacidade do background da UI", description="Ajuste a transparência dos fundos e paineis (0 = opaco, 90 = bem transparente).", defaultValue=25, minValue=0, maxValue=90, callback=function(v) Theme.bgAlpha=v/100; if State.ApplyStyle then State.ApplyStyle() end end},
@@ -5658,7 +5818,7 @@ local function buildNeverloseBridge()
         restoreCustomizations(entries,"Todas as customizacoes restauradas.")
     end
     -- Each original page is shown as a group; subpages become adjacent groups.
-    local plannedPages={}
+    local plannedPages, plannedControls={},{}
     local function renderPage(sub, tab, number, title, side, seen)
         if seen[number] then return end
         seen[number]=true
@@ -5677,16 +5837,44 @@ local function buildNeverloseBridge()
             for i,d in ipairs(page.items) do
                 if resettable(number,d) then
                     local key=keyFor(number,i,d)
-                    if not controls[key] then table.insert(entries,{def=d,key=key}) end
+                    if not plannedControls[key] then table.insert(entries,{def=d,key=key}) end
                 end
             end
             if #entries>0 and number~=2 then height+=35 end
             if number==27 then height+=35 end
             local groupTitle=({[2]="Color Calibrator",[11]="Player ESP",[19]="Door ESP"})[number] or title
+            -- Register values and logical controls before creating any widgets.
+            for i,d in ipairs(page.items) do
+                local key=keyFor(number,i,d)
+                if d.type=="invoke" then plannedControls[key]=true
+                elseif d.type=="toggle" or d.type=="slider" or d.type=="textfield" or d.type=="colorpicker" then
+                    if not plannedControls[key] then
+                        plannedControls[key]=true
+                        if State.Values[key]==nil then State.Values[key]=defaultFor(d) end
+                        local function setLogical(v)
+                            local entry=controls[key]
+                            if entry then entry.widget:Set(v); if d.type=="textfield" then State.Values[key]=v; safeCall(d,v,false) end
+                            else State.Values[key]=v; safeCall(d,v,false) end
+                        end
+                        State.MenuItems[key]={type=d.type,getValue=function() return State.Values[key] end,
+                            getState=function() return State.Values[key] end,setValue=setLogical,setState=function(v) setLogical(v==true) end}
+                    end
+                end
+            end
+            if #entries>0 then table.insert(sectionResets,entries) end
+            if not sub.PendingGroups then
+                sub.PendingGroups={}
+                function sub:EnsureContent()
+                    local pending=self.PendingGroups
+                    if not pending or #pending==0 then return end
+                    self.PendingGroups={}
+                    for _,build in ipairs(pending) do build() end
+                end
+            end
+            table.insert(sub.PendingGroups,function()
             local group=sub:AddGroup(groupTitle,nil,side,math.max(110,height))
             for i,d in ipairs(page.items) do makeControl(group,number,i,d) end
             if #entries>0 then
-                table.insert(sectionResets,entries)
                 if number~=2 then
                     group:AddButton({Name="Resetar customizacoes",Callback=function()
                         restoreCustomizations(entries,"Customizacoes deste painel restauradas.")
@@ -5696,6 +5884,7 @@ local function buildNeverloseBridge()
             if number==27 then
                 group:AddButton({Name="Resetar todas as customizacoes",Callback=restoreAllCustomizations})
             end
+            end)
         end
         local childSide=side=="Left" and "Right" or "Left"
         for _,d in ipairs(page.items) do
@@ -5741,7 +5930,7 @@ local function buildNeverloseBridge()
         if number~=1 and not seen[number] then
             local missing=false
             for i,d in ipairs(page.items) do
-                if d.type~="page" and d.type~="label" and d.type~="separator" and not rendered[keyFor(number,i,d)] then missing=true; break end
+                if d.type~="page" and d.type~="label" and d.type~="separator" and not plannedControls[keyFor(number,i,d)] then missing=true; break end
             end
             if missing then
                 local tab=tabs[#tabs]; local sub=tab:AddSubtab("Extra "..number)
@@ -5967,22 +6156,40 @@ local function buildNeverloseBridge()
     }
     local lastBorderColor
     local nextRgbUpdate=0
-    local rgbConnection=RunService.RenderStepped:Connect(function()
-        if not screenGui.Parent or not Window:IsVisible() then return end
-        local now=os.clock()
-        if now<nextRgbUpdate then return end
-        nextRgbUpdate=now+1/30
-        local color=UiRgbEnabled and Color3.fromHSV((now*.16)%1,1,1) or Theme.border
+    local rgbRunning=false
+    local function applyBorder(color)
         if lastBorderColor~=color then Window:SetBorderColor(color); lastBorderColor=color end
         for i=#rgbInnerLines,1,-1 do
             local item=rgbInnerLines[i]
             if not item.object.Parent then table.remove(rgbInnerLines,i)
             elseif item.object[item.property]~=color then item.object[item.property]=color end
         end
-    end)
+    end
+    State.RefreshUiRgb=function()
+        local wanted=UiRgbEnabled and Window:IsVisible() and screenGui.Parent~=nil
+        if wanted and not rgbRunning then
+            rgbRunning=true; nextRgbUpdate=0
+            State.Resources:Set("uiRgb","tick",RunService.RenderStepped:Connect(function()
+                local now=os.clock()
+                if now<nextRgbUpdate then return end
+                nextRgbUpdate=now+1/30
+                applyBorder(Color3.fromHSV((now*.16)%1,1,1))
+            end))
+        elseif not wanted then
+            if rgbRunning then State.Resources:Clear("uiRgb"); rgbRunning=false end
+            applyBorder(Theme.border)
+        end
+    end
+    Window.OnVisibilityChanged=State.RefreshUiRgb
+    local originalApplyStyle=State.ApplyStyle
+    State.ApplyStyle=function()
+        originalApplyStyle()
+        State.RefreshUiRgb()
+    end
+    State.RefreshUiRgb()
     local closing = false
     screenGui.Destroying:Connect(function()
-        rgbConnection:Disconnect()
+        State.Resources:Clear("uiRgb")
         if not closing then closing=true; if Window.Gui.Parent then Window:Destroy() end end
     end)
     Window.Gui.Destroying:Connect(function()
