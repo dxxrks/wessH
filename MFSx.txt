@@ -689,7 +689,7 @@ function Library:CreateWindow(cfg)
                 Position = UDim2.new(.5, i * 7, .5, 0),
                 Size = UDim2.fromOffset(4, 4),
                 BackgroundColor3 = Color3.new(1, 1, 1),
-                BackgroundTransparency = .2,
+                BackgroundTransparency = .98,
                 BorderSizePixel = 0,
                 Active = false,
                 ZIndex = 111,
@@ -5956,8 +5956,8 @@ do
     addPage(29,append(take(2,titles("Status HUD")),old[5]))
     addPage(1,{
         label("GAME"),nav("ESP Players",10,"eye"),nav("ESP Objects",20,"box"),nav("Timers",6,"timer"),nav("Progress",22,"chart"),nav("Danger Settings",7,"settings"),nav("Rope Settings",8,"settings"),
-        {type="separator"},label("ADVANCED"),nav("Performance",23,"chart"),nav("Camera",24,"camera"),nav("Movement / TP",28,"settings"),nav("Lighting",25,"light"),nav("Audio",26,"audio"),nav("Visual",16,"eye"),nav("HUD / Crosshair",29,"monitor"),
-        {type="separator"},label("SETTINGS"),nav("UI Customization",27,"settings"),nav("Gamma Calibrator",2,"monitor"),nav("Profiles",14,"folder"),
+        {type="separator"},label("AJUSTES"),nav("Neblina e luz",25,"light"),nav("Gamma",2,"monitor"),nav("Câmera",24,"camera"),nav("Movimento",28,"settings"),nav("Desempenho",23,"chart"),nav("Áudio",26,"audio"),
+        {type="separator"},label("PERSONALIZAR"),nav("Interface",27,"settings"),nav("HUD e mira",29,"monitor"),nav("Nick e nível",16,"eye"),nav("Perfis",14,"folder"),
     })
         -- Validate every navigation destination before rendering.
         for n, page in pairs(State.Pages) do
@@ -6001,7 +6001,28 @@ local function buildNeverloseBridge()
         if d.type == "textfield" then return tostring(d.defaultValue or "") end
         if d.type == "colorpicker" then return d.getColor and d.getColor() or d.defaultColor or Color3.new(1,1,1) end
     end
+    -- Only the displayed text changes. Keep original titles for lookup and saved flags.
+    local captions={
+        ["Enable Gamma Preview"]="Ativar Gamma",["Gamma Brightness"]="Brilho",["Gamma Contrast"]="Contraste",
+        ["Nofog"]="Remover neblina",["Blackfog Density"]="Densidade do Blackfog",
+        ["Nolight"]="Desligar luzes",["Global Shadows"]="Sombras globais",
+        ["FPS Cap Value"]="Limite de FPS",["Set FPS Cap"]="Ativar limite",["Remove Bushes"]="Ocultar arbustos",
+        ["Passos + Som do Pulo"]="Passos e pulo",["Sound Booster"]="Amplificar sons",
+        ["Thirdp"]="Terceira pessoa",["Reset FOV"]="Restaurar FOV",["Spectate Player"]="Nome do jogador",
+        ["Start Spectate"]="Assistir",["Stop Spectate"]="Parar de assistir",
+        ["TP"]="Teleportar para jogador",["Enable Speed"]="Ativar velocidade",["WalkSpeed"]="Velocidade",
+        ["Enable Jump"]="Ajustar pulo",["Jump Power"]="Força do pulo",["Reset Movement"]="Restaurar movimento",
+        ["Crosshair Enabled"]="Ativar mira",["Crosshair Size"]="Tamanho",["Crosshair Gap"]="Espaçamento",
+        ["Crosshair Thickness"]="Espessura",["Reset Crosshair / Player Visuals"]="Resetar mira e ESP de jogadores",
+        ["Status HUD"]="Mostrar status e vida",["Opacidade do background da UI"]="Transparência do fundo",
+        ["Velocidade das animações da UI"]="Velocidade das animações",["Tecla da UI"]="Abrir e fechar o menu",
+        ["Ativar Visual / Name Hider"]="Ativar nomes personalizados",["Username exato do jogador"]="Usuário exato",
+        ["Descarregar perfil / Restaurar padroes"]="Restaurar padrões do hub",
+        ["Exportar configuracao"]="Salvar JSON e copiar",["Importar configuracao"]="Validar e salvar perfil",
+        ["Importar JSON"]="Cole o JSON ou deixe vazio",["Atualizar lista de perfis"]="Ver nomes salvos",
+    }
     local function makeControl(group, page, index, d)
+        local caption=(page==2 or page==14 or page==16 or (page>=23 and page<=29)) and captions[d.title] or d.title
         if d.type == "label" then group:AddLabel(d.title); return end
         if d.type == "separator" then group:AddSeparator(); return end
         if d.type == "page" then return end
@@ -6009,7 +6030,7 @@ local function buildNeverloseBridge()
             local invokeKey=keyFor(page,index,d)
             if rendered[invokeKey] then return end
             rendered[invokeKey]=true
-            group:AddButton({Name=d.title, Callback=function()
+            group:AddButton({Name=caption, Callback=function()
                 safeCall(d,nil,true)
                 State.SyncControls()
             end})
@@ -6028,7 +6049,7 @@ local function buildNeverloseBridge()
             -- Some original callbacks normalize or reject inputs.
             if State.Values[key] ~= v then State.SyncControls() end
         end
-        local opts = {Name=d.title, Flag=key, Default=value, Callback=changed}
+        local opts = {Name=caption, Flag=key, Default=value, Callback=changed}
         local widget
         if d.type == "toggle" then widget=group:AddCheckbox(opts)
         elseif d.type == "slider" then
@@ -6149,18 +6170,49 @@ local function buildNeverloseBridge()
         [17]={named("Above ","Above Beast","Texto acima do personagem.",icons.user),section("Runner Bar","Dimensoes, texto e cores.",icons.feather,any)},
         [12]=progressAppearance(),[13]=progressAppearance(),[30]=progressAppearance(),
         [21]={section("Exibicao","Informacoes mostradas nas barras.",icons.feather,any)},
-        [27]={
-            section("Interface","Tema, bordas e opacidade.",icons.pallet,function(t) return contains(t,"RGB") or contains(t,"Cor da") or contains(t,"Opacidade") end),
-            section("Animacoes","Velocidade das transicoes.",icons.feather,function(t) return contains(t,"anima") end),
-            section("Controles","Tecla de abrir e fechar.",icons.mouse,any),
+        [25]={
+            section("Neblina","Efeito e densidade.",icons.ghost,function(t) return contains(t,"fog") end),
+            section("Luzes e sombras","Iluminação do mapa.",icons.pallet,any),
         },
-        [2]={
-            section("Gamma","Brilho e contraste sem alterar a neblina.",icons.pallet,any),
+        [2]={section("Calibração","Ajusta a imagem sem mudar a neblina.",icons.pallet,any)},
+        [23]={
+            section("Gráficos","Reduza detalhes do cenário.",icons.feather,function(t) return not contains(t,"FPS") end),
+            section("FPS","Defina o valor antes de ativar.",icons.code,any),
+        },
+        [26]={section("Sons do jogo","Efeitos e volume local.",icons.feather,any)},
+        [24]={
+            section("Visão","Perspectiva e campo de visão.",icons.user,function(t) return t=="Thirdp" or contains(t,"FOV") end),
+            named("Shift Lock","Shift Lock","Escolha o seu dispositivo.",icons.mouse),
+            section("Assistir jogador","Use o nome exato da conta.",icons.ghost,any),
+        },
+        [28]={
+            section("Personagem","Velocidade e pulo.",icons.user,function(t) return t~="TP" end),
+            section("Teleporte","Escolha um jogador na lista.",icons.mouse,any),
+        },
+        [27]={
+            section("Menu","Atalho, cores, fundo e animações.",icons.pallet,any),
+        },
+        [29]={
+            section("Status","Informações da partida.",icons.user,function(t) return t=="Status HUD" end),
+            section("Mira","Ajuste as linhas do centro da tela.",icons.crosshairs,any),
         },
         [16]={
-            section("Meu visual","Aparencia local do perfil.",icons.user,function(t) return not contains(t,"jogador") end),
-            section("Outro jogador","Aparencia apenas nesta tela.",icons.ghost,any),
+            section("Meu visual","Alterações locais.",icons.user,function(t) return not contains(t,"jogador") end),
+            section("Outro jogador","Visível apenas para você.",icons.ghost,any),
         },
+        [14]={
+            section("Carregar","Selecione na lista antes de carregar.",icons.user,function(t) return t=="Lista de Perfis" or t=="Carregar perfil" or t=="Atualizar lista de perfis" end),
+            section("Salvar","O nome também vale para o JSON.",icons.save,function(t) return t=="Nome do perfil" or t=="Salvar perfil" or t=="Sobrescrever perfil" end),
+            section("Exportar","Salva o arquivo e copia o conteúdo.",icons.save,function(t) return prefix(t,"Exportar") end),
+            named("Importar","Importar","Vazio usa a área de transferência.",icons.code),
+            section("Gerenciar","Excluir usa o nome digitado.",icons.hammer,any),
+        },
+    }
+    local splitPanels={
+        [14]={2,"Perfis locais","JSON e manutenção"},
+        [16]={1,"Meu perfil","Outro jogador"},
+        [24]={2,"Câmera","Espectador"},
+        [28]={1,"Movimento","Teleporte"},
     }
     local function presentation(number,items)
         local specs=sections[number]
@@ -6178,6 +6230,14 @@ local function buildNeverloseBridge()
             end
         end
         if #fallback.items>0 then table.insert(blocks,fallback) end
+        if number==14 then
+            local order={["Lista de Perfis"]=1,["Carregar perfil"]=2,["Atualizar lista de perfis"]=3,["Excluir perfil"]=1}
+            for _,block in ipairs(blocks) do
+                table.sort(block.items,function(a,b)
+                    return (order[a.def.title] or a.index+10)<(order[b.def.title] or b.index+10)
+                end)
+            end
+        end
         return blocks
     end
     -- Each original page is shown as a group; subpages become adjacent groups.
@@ -6245,8 +6305,31 @@ local function buildNeverloseBridge()
                 end
             end
             table.insert(sub.PendingGroups,function()
-            local group=sub:AddGroup(groupTitle,blocks and icons.pallet or nil,side,math.max(110,height))
-            if blocks then
+            local split=splitPanels[number]
+            local group
+            if split then
+                local sizes={42,42}
+                local rows={slider=46,textfield=52,toggle=29,colorpicker=28,invoke=35}
+                for i,block in ipairs(blocks) do
+                    local col=i<=split[1] and 1 or 2
+                    if #block.items>0 then sizes[col]=sizes[col]+42 end
+                    for _,item in ipairs(block.items) do sizes[col]=sizes[col]+rows[item.def.type] end
+                end
+                if #entries>0 then sizes[1]=sizes[1]+35 end
+                local panels={sub:AddGroup(split[2],blocks[1].spec.icon,"Left",sizes[1]),
+                    sub:AddGroup(split[3],blocks[split[1]+1].spec.icon,"Right",sizes[2])}
+                for i,block in ipairs(blocks) do
+                    local panel=panels[i<=split[1] and 1 or 2]
+                    if #block.items>0 then
+                        panel:AddSection(block.spec.title,block.spec.desc,block.spec.icon)
+                        for _,item in ipairs(block.items) do makeControl(panel,number,item.index,item.def) end
+                    end
+                end
+                group=panels[1]
+            else
+                group=sub:AddGroup(groupTitle,blocks and blocks[1].spec.icon or nil,side,math.max(110,height))
+            end
+            if blocks and not split then
                 for _,block in ipairs(blocks) do
                     if #block.items>0 then
                         local spec=block.spec
@@ -6254,18 +6337,18 @@ local function buildNeverloseBridge()
                         for _,item in ipairs(block.items) do makeControl(group,number,item.index,item.def) end
                     end
                 end
-            else
+            elseif not split then
                 for i,d in ipairs(page.items) do makeControl(group,number,i,d) end
             end
             if #entries>0 then
                 if number~=2 then
-                    group:AddButton({Name="Resetar customizacoes",Callback=function()
+                    group:AddButton({Name=number==16 and "Resetar ambos os visuais" or (number>=23 and number<=29 and "Resetar ajustes do painel" or "Resetar customizacoes"),Callback=function()
                         restoreCustomizations(entries,"Customizacoes deste painel restauradas.")
                     end})
                 end
             end
             if number==27 then
-                group:AddButton({Name="Resetar todas as customizacoes",Callback=restoreAllCustomizations})
+                group:AddButton({Name="Resetar todas as personalizações",Callback=restoreAllCustomizations})
             end
             end)
         end
@@ -6283,18 +6366,22 @@ local function buildNeverloseBridge()
             {"Timers",icons.feather,{{"Timers",6},{"Progress",22}}},
             {"Actions",icons.hammer,{{"Danger",7},{"Rope",8}}},
         }},
-        {category="ADVANCED", entries={
-            {"Advanced",icons.code,{{"Performance",23},{"Camera",24},{"Movement",28}}},
-            {"World",icons.pallet,{{"Lighting",25},{"Audio",26},{"Gamma Calibrator",2}}},
-            {"Visual",icons.ghost,{{"Nick / Level",16},{"HUD",29}}},
+        {category="AJUSTES", entries={
+            {"Imagem",icons.pallet,{{"Blackfog e Gamma",25,2,"Ambiente","Gamma"}}},
+            {"Controles",icons.mouse,{{"Câmera",24},{"Movimento e TP",28}}},
+            {"FPS e áudio",icons.feather,{{"Desempenho e som",23,26,"Desempenho","Áudio"}}},
         }},
-        {category="SETTINGS",entries={
-            {"Settings",icons.save,{{"Interface",27},{"Profiles",14}}},
+        {category="PERSONALIZAR",entries={
+            {"Interface",icons.user,{{"Menu e HUD",27,29,"Tema e controles","HUD e mira"},{"Nick e nível",16}}},
+            {"Perfis",icons.save,{{"Perfis e JSON",14}}},
         }},
     }
     for _,category in ipairs(layout) do
         for _,entry in ipairs(category.entries) do
-            for _,page in ipairs(entry[3]) do plannedPages[page[2]]=true end
+            for _,page in ipairs(entry[3]) do
+                plannedPages[page[2]]=true
+                if page[3] then plannedPages[page[3]]=true end
+            end
         end
     end
     local seen={}
@@ -6304,7 +6391,8 @@ local function buildNeverloseBridge()
             local tab=Window:AddTab(entry[1],entry[2]); table.insert(tabs,tab)
             for _,page in ipairs(entry[3]) do
                 local sub=tab:AddSubtab(page[1])
-                renderPage(sub,tab,page[2],page[1],"Left",seen)
+                renderPage(sub,tab,page[2],page[4] or page[1],"Left",seen)
+                if page[3] then renderPage(sub,tab,page[3],page[5],"Right",seen) end
             end
         end
     end
@@ -6324,9 +6412,9 @@ local function buildNeverloseBridge()
     -- Administrative display only. No telemetry, credentials or network requests in the client.
     -- The name gate controls visibility; the Supabase export must be authenticated separately.
     if string.lower(player.Name) == "marshawlls" then
-        local adminTab = Window:AddTab("Sessions", icons.crown or icons.user)
-        local overview = adminTab:AddSubtab("Overview")
-        local summary = overview:AddGroup("Session History", nil, "Left", 255)
+        local adminTab = Window:AddTab("Admin", icons.crown or icons.user)
+        local overview = adminTab:AddSubtab("Sessões")
+        local summary = overview:AddGroup("Resumo das sessões", nil, "Left", 255)
         local totalLabel = summary:AddLabel("Total: --")
         local activeLabel = summary:AddLabel("Ativas: --")
         local offlineLabel = summary:AddLabel("Offline: --")
@@ -6369,7 +6457,7 @@ local function buildNeverloseBridge()
             refresh()
         end
         makeList(overview, "Right", "Ativas", "active")
-        local details = adminTab:AddSubtab("Historico")
+        local details = adminTab:AddSubtab("Histórico")
         makeList(details, "Left", "Ativas", "active")
         makeList(details, "Right", "Offline", "offline")
         local function renderReport(stamp)
